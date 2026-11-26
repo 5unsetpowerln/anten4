@@ -1,0 +1,200 @@
+use std::convert::Infallible;
+use std::sync::Arc;
+
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::routing::{any, get, post};
+use axum::{Json, Router};
+use chrono::{DateTime, Utc};
+use futures_util::stream::{self, BoxStream, Stream, StreamExt};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio_stream::wrappers::BroadcastStream;
+use tower_http::services::{ServeDir, ServeFile};
+
+use crate::App;
+use crate::db::{Article, ChatMessage, ExtractState};
+use crate::error::AppError;
+use crate::extract::normalize_url;
+use crate::generate::Generation;
+use crate::jobs::{JobEvent, JobKind, Subscription};
+use crate::workspace::Doc;
+use crate::{chat, collect, generate};
+
+const DEFAULT_PAGE_SIZE: u32 = 50;
+const MAX_PAGE_SIZE: u32 = 200;
+
+/// The API under `/api`; every other path serves the single-page client.
+pub fn router(app: Arc<App>) -> Router {
+    let static_dir = &app.config.static_dir;
+    let client = ServeDir::new(static_dir).fallback(ServeFile::new(static_dir.join("index.html")));
+    Router::new()
+        .route("/api/articles", get(list).post(add))
+        .route("/api/articles/{id}", get(detail))
+        .route("/api/articles/{id}/generate/{kind}", post(start_generation))
+        .route("/api/articles/{id}/stream/{kind}", get(stream_job))
+        .route("/api/articles/{id}/chat", get(chat_history).post(send_chat))
+        .route("/api/{*rest}", any(|| async { AppError::NotFound }))
+        .fallback_service(client)
+        .with_state(app)
+}
+
+#[derive(Serialize)]
+struct ArticleSummary {
+    id: i64,
+    title: String,
+    url: String,
+    domain: String,
+    added_at: DateTime<Utc>,
+}
+
+impl From<&Article> for ArticleSummary {
+    fn from(article: &Article) -> Self {
+        let domain = url::Url::parse(&article.url)
+            .ok()
+            .and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_owned()))
+            .unwrap_or_default();
+        Self { id: article.id, title: article.title.clone(), url: article.url.clone(), domain, added_at: article.added_at }
+    }
+}
+
+#[derive(Deserialize)]
+struct ListQuery {
+    before: Option<i64>,
+    limit: Option<u32>,
+}
+
+async fn list(State(app): State<Arc<App>>, Query(query): Query<ListQuery>) -> Result<Json<Value>, AppError> {
+    let limit = query.limit.unwrap_or(DEFAULT_PAGE_SIZE).clamp(1, MAX_PAGE_SIZE);
+    let articles = app.db.list_articles(query.before, limit)?;
+    let next_before = (articles.len() == limit as usize).then(|| articles.last().map(|a| a.id)).flatten();
+    let articles: Vec<ArticleSummary> = articles.iter().map(Into::into).collect();
+    Ok(Json(json!({ "articles": articles, "next_before": next_before })))
+}
+
+#[derive(Deserialize)]
+struct AddRequest {
+    url: String,
+}
+
+async fn add(State(app): State<Arc<App>>, Json(request): Json<AddRequest>) -> Result<(StatusCode, Json<Value>), AppError> {
+    let url = normalize_url(&request.url).map_err(|e| AppError::BadRequest(format!("{e:#}")))?;
+    let (id, new) = collect::add_url(&app, &url).await?;
+    let status = if new { StatusCode::CREATED } else { StatusCode::OK };
+    Ok((status, Json(json!({ "id": id }))))
+}
+
+#[derive(Serialize)]
+struct ArticleDetail {
+    #[serde(flatten)]
+    article: ArticleSummary,
+    extract: Extract,
+    original: Option<String>,
+    translation: Option<String>,
+    summary: Option<String>,
+    running: Running,
+    workspace: WorkspaceInfo,
+}
+
+#[derive(Serialize)]
+struct Extract {
+    state: ExtractState,
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Running {
+    translation: bool,
+    summary: bool,
+    chat: bool,
+}
+
+#[derive(Serialize)]
+struct WorkspaceInfo {
+    dir: String,
+    session_id: Option<String>,
+}
+
+async fn detail(State(app): State<Arc<App>>, Path(id): Path<i64>) -> Result<Json<ArticleDetail>, AppError> {
+    let article = app.db.get_article(id)?.ok_or(AppError::NotFound)?;
+    let running = |kind| app.jobs.is_running(id, kind);
+    Ok(Json(ArticleDetail {
+        article: (&article).into(),
+        extract: Extract { state: article.extract_state, error: article.extract_error.clone() },
+        original: app.workspace.read(id, Doc::Original)?,
+        translation: app.workspace.read(id, Doc::Translation)?,
+        summary: app.workspace.read(id, Doc::Summary)?,
+        running: Running {
+            translation: running(JobKind::Translation),
+            summary: running(JobKind::Summary),
+            chat: running(JobKind::Chat),
+        },
+        workspace: WorkspaceInfo { dir: app.workspace.dir(id).display().to_string(), session_id: article.session_id },
+    }))
+}
+
+async fn start_generation(
+    State(app): State<Arc<App>>,
+    Path((id, generation)): Path<(i64, Generation)>,
+) -> Result<(StatusCode, Json<Value>), AppError> {
+    generate::start(&app, id, generation)?;
+    Ok((StatusCode::ACCEPTED, Json(json!({}))))
+}
+
+/// Replays what the running job has produced so far, then streams the rest
+/// and closes after the final event. Without a running job it sends `done` at once.
+async fn stream_job(
+    State(app): State<Arc<App>>,
+    Path((id, kind)): Path<(i64, JobKind)>,
+) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let events: BoxStream<'static, JobEvent> = match app.jobs.subscribe(id, kind) {
+        None => stream::once(async { JobEvent::Done }).boxed(),
+        Some(Subscription { past, live }) => stream::iter(past)
+            .chain(BroadcastStream::new(live).filter_map(|event| async move { event.ok() }))
+            .boxed(),
+    };
+    let until_final = events.scan(false, |ended, event| {
+        let item = (!*ended).then(|| {
+            *ended = event.is_final();
+            Ok(sse_event(event))
+        });
+        async move { item }
+    });
+    Sse::new(until_final).keep_alive(KeepAlive::default())
+}
+
+fn sse_event(event: JobEvent) -> Event {
+    let (name, data) = match event {
+        JobEvent::Text(text) => ("text", json!({ "text": text })),
+        JobEvent::Tool { name, input } => ("tool", json!({ "name": name, "input": input })),
+        JobEvent::Done => ("done", json!({})),
+        JobEvent::Error(message) => ("error", json!({ "message": message })),
+    };
+    Event::default().event(name).data(data.to_string())
+}
+
+#[derive(Serialize)]
+struct ChatHistory {
+    messages: Vec<ChatMessage>,
+    running: bool,
+}
+
+async fn chat_history(State(app): State<Arc<App>>, Path(id): Path<i64>) -> Result<Json<ChatHistory>, AppError> {
+    app.db.get_article(id)?.ok_or(AppError::NotFound)?;
+    Ok(Json(ChatHistory { messages: app.db.chat_messages(id)?, running: app.jobs.is_running(id, JobKind::Chat) }))
+}
+
+#[derive(Deserialize)]
+struct ChatRequest {
+    message: String,
+}
+
+async fn send_chat(
+    State(app): State<Arc<App>>,
+    Path(id): Path<i64>,
+    Json(request): Json<ChatRequest>,
+) -> Result<(StatusCode, Json<Value>), AppError> {
+    chat::send(&app, id, &request.message)?;
+    Ok((StatusCode::ACCEPTED, Json(json!({}))))
+}
