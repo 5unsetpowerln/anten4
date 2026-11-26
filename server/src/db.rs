@@ -1,0 +1,225 @@
+use std::path::Path;
+use std::sync::Mutex;
+
+use anyhow::Context;
+use chrono::{DateTime, SecondsFormat, Utc};
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde::Serialize;
+
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS articles (
+    id INTEGER PRIMARY KEY,
+    url TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    added_at TEXT NOT NULL,
+    extract_state TEXT NOT NULL DEFAULT 'pending',
+    extract_error TEXT,
+    session_id TEXT
+);
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id INTEGER PRIMARY KEY,
+    article_id INTEGER NOT NULL REFERENCES articles(id),
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS chat_messages_article ON chat_messages(article_id, id);
+";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ExtractState {
+    Pending,
+    Ready,
+    Failed,
+}
+
+impl ExtractState {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Ready => "ready",
+            Self::Failed => "failed",
+        }
+    }
+
+    fn parse(s: &str) -> rusqlite::Result<Self> {
+        match s {
+            "pending" => Ok(Self::Pending),
+            "ready" => Ok(Self::Ready),
+            "failed" => Ok(Self::Failed),
+            other => Err(rusqlite::Error::InvalidColumnType(0, other.to_owned(), rusqlite::types::Type::Text)),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Article {
+    pub id: i64,
+    pub url: String,
+    pub title: String,
+    pub added_at: DateTime<Utc>,
+    pub extract_state: ExtractState,
+    pub extract_error: Option<String>,
+    pub session_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    User,
+    Assistant,
+    Error,
+}
+
+impl Role {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Assistant => "assistant",
+            Self::Error => "error",
+        }
+    }
+
+    fn parse(s: &str) -> rusqlite::Result<Self> {
+        match s {
+            "user" => Ok(Self::User),
+            "assistant" => Ok(Self::Assistant),
+            "error" => Ok(Self::Error),
+            other => Err(rusqlite::Error::InvalidColumnType(0, other.to_owned(), rusqlite::types::Type::Text)),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ChatMessage {
+    pub id: i64,
+    pub role: Role,
+    pub content: String,
+    pub created_at: DateTime<Utc>,
+}
+
+pub struct Db(Mutex<Connection>);
+
+fn timestamp(t: DateTime<Utc>) -> String {
+    t.to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+fn parse_timestamp(s: &str) -> rusqlite::Result<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(s)
+        .map(|t| t.with_timezone(&Utc))
+        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))
+}
+
+const ARTICLE_COLUMNS: &str = "id, url, title, added_at, extract_state, extract_error, session_id";
+
+fn article_from_row(row: &Row) -> rusqlite::Result<Article> {
+    Ok(Article {
+        id: row.get(0)?,
+        url: row.get(1)?,
+        title: row.get(2)?,
+        added_at: parse_timestamp(&row.get::<_, String>(3)?)?,
+        extract_state: ExtractState::parse(&row.get::<_, String>(4)?)?,
+        extract_error: row.get(5)?,
+        session_id: row.get(6)?,
+    })
+}
+
+impl Db {
+    pub fn open(path: &Path) -> anyhow::Result<Self> {
+        let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        conn.execute_batch(SCHEMA)?;
+        Ok(Self(Mutex::new(conn)))
+    }
+
+    fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.0.lock().expect("database mutex poisoned")
+    }
+
+    /// Returns the new id, or None when the URL is already stored.
+    pub fn insert_article(&self, url: &str, title: &str, now: DateTime<Utc>) -> anyhow::Result<Option<i64>> {
+        let conn = self.conn();
+        let inserted = conn.execute(
+            "INSERT INTO articles (url, title, added_at) VALUES (?1, ?2, ?3) ON CONFLICT(url) DO NOTHING",
+            params![url, title, timestamp(now)],
+        )?;
+        Ok((inserted == 1).then(|| conn.last_insert_rowid()))
+    }
+
+    pub fn find_by_url(&self, url: &str) -> anyhow::Result<Option<i64>> {
+        Ok(self
+            .conn()
+            .query_row("SELECT id FROM articles WHERE url = ?1", [url], |row| row.get(0))
+            .optional()?)
+    }
+
+    pub fn get_article(&self, id: i64) -> anyhow::Result<Option<Article>> {
+        Ok(self
+            .conn()
+            .query_row(&format!("SELECT {ARTICLE_COLUMNS} FROM articles WHERE id = ?1"), [id], article_from_row)
+            .optional()?)
+    }
+
+    /// Newest first; `before` is an exclusive upper bound on the id.
+    pub fn list_articles(&self, before: Option<i64>, limit: u32) -> anyhow::Result<Vec<Article>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {ARTICLE_COLUMNS} FROM articles WHERE id < ?1 ORDER BY id DESC LIMIT ?2"
+        ))?;
+        let rows = stmt.query_map(params![before.unwrap_or(i64::MAX), limit], article_from_row)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn pending_extractions(&self) -> anyhow::Result<Vec<(i64, String)>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT id, url FROM articles WHERE extract_state = 'pending' ORDER BY id")?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn finish_extraction(&self, id: i64, error: Option<&str>) -> anyhow::Result<()> {
+        let state = if error.is_some() { ExtractState::Failed } else { ExtractState::Ready };
+        self.conn().execute(
+            "UPDATE articles SET extract_state = ?1, extract_error = ?2 WHERE id = ?3",
+            params![state.as_str(), error, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_title(&self, id: i64, title: &str) -> anyhow::Result<()> {
+        self.conn().execute("UPDATE articles SET title = ?1 WHERE id = ?2", params![title, id])?;
+        Ok(())
+    }
+
+    pub fn set_session_id(&self, id: i64, session_id: &str) -> anyhow::Result<()> {
+        self.conn().execute("UPDATE articles SET session_id = ?1 WHERE id = ?2", params![session_id, id])?;
+        Ok(())
+    }
+
+    pub fn add_chat_message(&self, article_id: i64, role: Role, content: &str, now: DateTime<Utc>) -> anyhow::Result<i64> {
+        let conn = self.conn();
+        conn.execute(
+            "INSERT INTO chat_messages (article_id, role, content, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![article_id, role.as_str(), content, timestamp(now)],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn chat_messages(&self, article_id: i64) -> anyhow::Result<Vec<ChatMessage>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, role, content, created_at FROM chat_messages WHERE article_id = ?1 ORDER BY id",
+        )?;
+        let rows = stmt.query_map([article_id], |row| {
+            Ok(ChatMessage {
+                id: row.get(0)?,
+                role: Role::parse(&row.get::<_, String>(1)?)?,
+                content: row.get(2)?,
+                created_at: parse_timestamp(&row.get::<_, String>(3)?)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+}

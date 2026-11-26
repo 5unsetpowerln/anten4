@@ -1,0 +1,111 @@
+#![allow(dead_code)]
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use anten4::App;
+use anten4::config::{ClaudeConfig, Config, Feed};
+use axum::Router;
+use axum::extract::{Path as UrlPath, State};
+use axum::http::{StatusCode, header};
+use axum::response::IntoResponse;
+use axum::routing::get;
+use tempfile::TempDir;
+
+pub async fn serve(router: Router) -> SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    addr
+}
+
+/// A scratch directory inside the cargo target directory.
+pub fn scratch_dir() -> TempDir {
+    tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap()
+}
+
+pub fn config(data_dir: &Path, feeds: Vec<String>, claude_bin: PathBuf) -> Config {
+    Config {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        data_dir: data_dir.to_owned(),
+        static_dir: data_dir.join("static"),
+        poll_interval_minutes: 60,
+        claude: ClaudeConfig {
+            bin: claude_bin,
+            generation_model: "haiku".into(),
+            chat_model: None,
+            max_concurrent_generations: 2,
+            timeout_minutes: 5,
+        },
+        feeds: feeds.into_iter().enumerate().map(|(i, url)| Feed { name: format!("feed{i}"), url }).collect(),
+    }
+}
+
+pub fn app(data_dir: &Path, feeds: Vec<String>, claude_bin: PathBuf) -> Arc<App> {
+    App::new(config(data_dir, feeds, claude_bin)).unwrap()
+}
+
+pub const ARTICLE_SENTENCE: &str = "The quick brown fox studied distributed consensus for three long winters.";
+pub const NAV_TEXT: &str = "Subscribe to our newsletter for daily deals";
+
+pub fn article_html(title: &str) -> String {
+    let paragraph = format!(
+        "{ARTICLE_SENTENCE} It wrote careful notes about leader election, log replication and the many \
+         ways that clocks drift apart when nobody is watching them closely enough."
+    );
+    format!(
+        "<!doctype html><html><head><title>{title} | Example Site</title></head><body>\
+         <nav><a href=\"/\">Home</a> <a href=\"/about\">About</a> <p>{NAV_TEXT}</p></nav>\
+         <article><h1>{title}</h1>\
+         <p>{paragraph}</p><p>{paragraph}</p><p>{paragraph}</p><p>{paragraph}</p>\
+         <h2>Details</h2><ul><li>First point about consensus</li><li>Second point about clocks</li></ul>\
+         <p>{paragraph}</p></article>\
+         <footer>Copyright Example Site</footer></body></html>"
+    )
+}
+
+/// Serves `/rss.xml`, `/atom.xml` and article pages under `/articles/<name>`.
+/// `/articles/a1` appears in both feeds; `/articles/missing` returns 404.
+pub async fn mock_site() -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let router = Router::new()
+        .route("/rss.xml", get(rss))
+        .route("/atom.xml", get(atom))
+        .route("/articles/{name}", get(article))
+        .with_state(base.clone());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    base
+}
+
+async fn rss(State(base): State<String>) -> impl IntoResponse {
+    let body = format!(
+        "<?xml version=\"1.0\"?><rss version=\"2.0\"><channel><title>Mock RSS</title><link>{base}</link>\
+         <description>mock</description>\
+         <item><title>Article One</title><link>{base}/articles/a1?utm_source=rss#comments</link></item>\
+         <item><title>Article Two</title><link>{base}/articles/a2</link></item>\
+         </channel></rss>"
+    );
+    ([(header::CONTENT_TYPE, "application/rss+xml")], body)
+}
+
+async fn atom(State(base): State<String>) -> impl IntoResponse {
+    let body = format!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?><feed xmlns=\"http://www.w3.org/2005/Atom\">\
+         <title>Mock Atom</title><id>urn:mock</id><updated>2026-11-26T00:00:00Z</updated>\
+         <entry><title>Article One Again</title><id>urn:a1</id><updated>2026-11-26T00:00:00Z</updated>\
+         <link href=\"{base}/articles/a1\"/></entry>\
+         <entry><title>Missing Article</title><id>urn:missing</id><updated>2026-11-26T00:00:00Z</updated>\
+         <link href=\"{base}/articles/missing\"/></entry>\
+         </feed>"
+    );
+    ([(header::CONTENT_TYPE, "application/atom+xml")], body)
+}
+
+async fn article(UrlPath(name): UrlPath<String>) -> impl IntoResponse {
+    if name == "missing" {
+        return (StatusCode::NOT_FOUND, "not found").into_response();
+    }
+    ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], article_html(&format!("Story {name}"))).into_response()
+}
