@@ -109,3 +109,44 @@ async fn article(UrlPath(name): UrlPath<String>) -> impl IntoResponse {
     }
     ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], article_html(&format!("Story {name}"))).into_response()
 }
+
+pub fn fake_claude() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-claude")
+}
+
+/// Stores an article whose body is already extracted.
+pub fn seed_article(app: &App, url: &str, original: &str) -> i64 {
+    let id = app.db.insert_article(url, "Seeded article", chrono::Utc::now()).unwrap().unwrap();
+    app.workspace.write(id, anten4::workspace::Doc::Original, original).unwrap();
+    app.workspace.write_context(id, "Seeded article", url).unwrap();
+    app.db.finish_extraction(id, None).unwrap();
+    id
+}
+
+/// Invocations of the fake claude made in the article's directory.
+pub fn fake_claude_log(app: &App, id: i64) -> Vec<serde_json::Value> {
+    match std::fs::read_to_string(app.workspace.dir(id).join(".fake-claude-log.jsonl")) {
+        Ok(text) => text.lines().map(|line| serde_json::from_str(line).unwrap()).collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Past and live events of a running job, up to and including the final one.
+pub async fn collect_events(app: &App, id: i64, kind: anten4::jobs::JobKind) -> Vec<anten4::jobs::JobEvent> {
+    let Some(mut subscription) = app.jobs.subscribe(id, kind) else { return Vec::new() };
+    let mut events = subscription.past;
+    while events.last().is_none_or(|e| !e.is_final()) {
+        events.push(subscription.live.recv().await.unwrap());
+    }
+    events
+}
+
+pub fn joined_text(events: &[anten4::jobs::JobEvent]) -> String {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            anten4::jobs::JobEvent::Text(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}

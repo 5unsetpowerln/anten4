@@ -1,7 +1,11 @@
+pub mod claude;
 pub mod collect;
 pub mod config;
 pub mod db;
+pub mod error;
 pub mod extract;
+pub mod generate;
+pub mod jobs;
 pub mod workspace;
 
 use std::sync::Arc;
@@ -12,6 +16,7 @@ use tokio::sync::Semaphore;
 
 use config::Config;
 use db::Db;
+use jobs::Jobs;
 use workspace::Workspace;
 
 const MAX_CONCURRENT_EXTRACTIONS: usize = 4;
@@ -22,6 +27,8 @@ pub struct App {
     pub workspace: Workspace,
     pub http: reqwest::Client,
     pub extract_slots: Semaphore,
+    pub generation_slots: Semaphore,
+    pub jobs: Jobs,
 }
 
 impl App {
@@ -34,6 +41,15 @@ impl App {
             .user_agent(concat!("anten4/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(30))
             .build()?;
-        Ok(Arc::new(Self { config, db, workspace, http, extract_slots: Semaphore::new(MAX_CONCURRENT_EXTRACTIONS) }))
+        let generation_slots = Semaphore::new(config.claude.max_concurrent_generations);
+        Ok(Arc::new(Self {
+            config,
+            db,
+            workspace,
+            http,
+            extract_slots: Semaphore::new(MAX_CONCURRENT_EXTRACTIONS),
+            generation_slots,
+            jobs: Jobs::default(),
+        }))
     }
 }
