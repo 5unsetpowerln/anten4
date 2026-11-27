@@ -87,6 +87,14 @@ test('shows tokens and plan utilization, updated as Claude Code runs', async ({ 
 	// The fake claude reports 25% of a seven-day window; no reload happens.
 	await expect(summary).toContainText('7d 25%');
 	await expect.poll(tokens).toBeGreaterThan(before);
+	// The article page counts this article's runs.
+	await page.getByRole('tab', { name: 'Summary' }).click();
+	await expect(page.getByRole('tabpanel')).toContainText('fake summary (polished)');
+	const articleUsage = page.getByLabel('Tokens used for this article');
+	for (const kind of ['tokens', 'Translation drafts', 'Summary drafts', 'Polishing (yomiyasu)']) {
+		await expect(articleUsage).toContainText(kind);
+	}
+	await expect(articleUsage).not.toContainText('Chat');
 
 	await summary.click();
 	await expect(page.getByRole('heading', { level: 1, name: 'Usage' })).toBeVisible();

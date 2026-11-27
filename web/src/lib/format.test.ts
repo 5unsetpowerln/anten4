@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compactNumber, percent, relativeTime, resumeCommand, windowLabel } from './format.ts';
+import { compactNumber, kindLabel, percent, relativeTime, resumeCommand, windowLabel } from './format.ts';
 
 describe('relativeTime', () => {
 	const now = Date.parse('2026-11-26T12:00:00Z');
@@ -76,5 +76,15 @@ describe('plan windows', () => {
 		expect(percent(0.1)).toBe('10%');
 		expect(percent(0.256)).toBe('26%');
 		expect(percent(1)).toBe('100%');
+	});
+});
+
+describe('kindLabel', () => {
+	it('names the kinds of runs the server records', () => {
+		expect(kindLabel('translation')).toBe('Translation drafts');
+		expect(kindLabel('summary')).toBe('Summary drafts');
+		expect(kindLabel('polish')).toBe('Polishing (yomiyasu)');
+		expect(kindLabel('chat')).toBe('Chat');
+		expect(kindLabel('something-new')).toBe('something-new');
 	});
 });
