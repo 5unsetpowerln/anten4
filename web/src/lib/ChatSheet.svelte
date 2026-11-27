@@ -80,7 +80,7 @@
 					else live.push({ kind: 'text', text: event.text });
 				} else if (event.type === 'tool') {
 					live.push({ kind: 'tool', name: event.name, input: event.input });
-				} else {
+				} else if (event.type === 'done' || event.type === 'error') {
 					stopStream = null;
 					// A failed turn is saved as an `error` message, so the refreshed history shows it.
 					await refresh();

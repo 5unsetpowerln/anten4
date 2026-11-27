@@ -15,8 +15,9 @@
 
 	let { id }: { id: number } = $props();
 
-	type Generation = { busy: boolean; partial: string; error: string | null };
-	const idle = (): Generation => ({ busy: false, partial: '', error: null });
+	/** While `polishing`, `partial` holds the finished draft that yomiyasu is rewriting. */
+	type Generation = { busy: boolean; partial: string; polishing: boolean; error: string | null };
+	const idle = (): Generation => ({ busy: false, partial: '', polishing: false, error: null });
 
 	let article = $state<ArticleDetail | null>(null);
 	let loadError = $state<string | null>(null);
@@ -55,7 +56,7 @@
 	/** Generates `kind` unless it exists, and follows the output live. */
 	async function start(loaded: ArticleDetail, kind: GenKind) {
 		if (loaded[kind] !== null) return;
-		generation[kind] = { busy: true, partial: '', error: null };
+		generation[kind] = { ...idle(), busy: true };
 		if (!loaded.running[kind]) {
 			try {
 				await generate(id, kind);
@@ -69,10 +70,13 @@
 			openStream(
 				id,
 				kind,
-				() => (generation[kind].partial = ''),
+				// Every connection replays the job from its start, the stage included.
+				() => (generation[kind] = { ...idle(), busy: true }),
 				async (event) => {
 					if (event.type === 'text') {
 						generation[kind].partial += event.text;
+					} else if (event.type === 'stage') {
+						generation[kind].polishing = event.stage === 'polishing';
 					} else if (event.type === 'error') {
 						generation[kind] = { ...idle(), error: event.message };
 					} else if (event.type === 'done') {
@@ -122,7 +126,11 @@
 	{:else if gen.busy}
 		<p class="status">
 			<span class="spinner"></span>
-			Generating... This takes from 30 seconds to a few minutes.
+			{#if gen.polishing}
+				Polishing with yomiyasu... The draft below is replaced when it is done.
+			{:else}
+				Generating... This takes from 30 seconds to a few minutes.
+			{/if}
 		</p>
 		{#if gen.partial}
 			<Markdown source={gen.partial} lang="ja" />

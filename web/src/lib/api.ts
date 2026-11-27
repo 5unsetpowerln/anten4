@@ -95,6 +95,8 @@ export async function sendChat(id: number, message: string): Promise<void> {
 export type StreamEvent =
 	| { type: 'text'; text: string }
 	| { type: 'tool'; name: string; input: string }
+	/** The job moved on, e.g. to `polishing` the draft it streamed with yomiyasu. */
+	| { type: 'stage'; stage: string }
 	| { type: 'done' }
 	| { type: 'error'; message: string };
 
@@ -118,6 +120,10 @@ export function parseStreamEvent(type: StreamEvent['type'], data: string): Strea
 		case 'tool': {
 			const f = stringFields(data, ['name', 'input']);
 			return f ? { type, name: f.name, input: f.input } : malformed;
+		}
+		case 'stage': {
+			const f = stringFields(data, ['stage']);
+			return f ? { type, stage: f.stage } : malformed;
 		}
 		case 'done':
 			return { type };
@@ -146,7 +152,7 @@ export function openStream(
 		onEvent(event);
 	};
 	source.addEventListener('open', onOpen);
-	for (const type of ['text', 'tool', 'done'] as const) {
+	for (const type of ['text', 'tool', 'stage', 'done'] as const) {
 		source.addEventListener(type, (e) => emit(parseStreamEvent(type, (e as MessageEvent).data)));
 	}
 	// The server's `event: error` and the browser's connection errors share the event name.
