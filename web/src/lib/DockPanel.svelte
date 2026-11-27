@@ -1,8 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { MediaQuery } from 'svelte/reactivity';
 	import { innerHeight, innerWidth } from 'svelte/reactivity/window';
-	import { dock } from './dock.svelte.ts';
+	import { dock, dockAtRight } from './dock.svelte.ts';
 
 	let {
 		children,
@@ -27,8 +26,7 @@
 	};
 	const KEY_STEP = 0.05;
 
-	const wide = new MediaQuery('(min-width: 768px)');
-	const edge: Edge = $derived(wide.current ? 'right' : 'bottom');
+	const edge: Edge = $derived(dockAtRight.current ? 'right' : 'bottom');
 	const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
 	const viewport = $derived((edge === 'right' ? innerWidth.current : innerHeight.current) ?? 0);
 

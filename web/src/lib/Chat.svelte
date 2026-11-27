@@ -1,7 +1,8 @@
 <script lang="ts">
-	import { Button, Tooltip } from 'bits-ui';
+	import { Button, Collapsible, Tooltip } from 'bits-ui';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import Markdown from './Markdown.svelte';
+	import { dockAtRight } from './dock.svelte.ts';
 	import {
 		ApiError,
 		errorMessage,
@@ -144,6 +145,8 @@
 	let copyTimer: ReturnType<typeof setTimeout> | undefined;
 
 	let commandElement = $state<HTMLElement | null>(null);
+	/** On phones the command is folded away, leaving the short panel's height to the conversation. */
+	let commandOpen = $state(false);
 
 	function copy() {
 		// navigator.clipboard needs a secure context, but the app is served over plain HTTP
@@ -179,8 +182,7 @@
 		<Button.Root class="btn ghost" onclick={onClose}>Close</Button.Root>
 	</div>
 
-	<div class="workspace">
-		<div class="workspace-label muted">Continue this session in a terminal on the server</div>
+	{#snippet commandRow()}
 		<div class="workspace-row">
 			<code bind:this={commandElement}>{command}</code>
 			<Tooltip.Provider>
@@ -194,6 +196,20 @@
 				</Tooltip.Root>
 			</Tooltip.Provider>
 		</div>
+	{/snippet}
+
+	<div class="workspace" class:folding={!dockAtRight.current}>
+		{#if dockAtRight.current}
+			<div class="workspace-label muted">Continue this session in a terminal on the server</div>
+			{@render commandRow()}
+		{:else}
+			<Collapsible.Root bind:open={commandOpen}>
+				<Collapsible.Trigger class="workspace-toggle">
+					Continue this session in a terminal on the server
+				</Collapsible.Trigger>
+				<Collapsible.Content>{@render commandRow()}</Collapsible.Content>
+			</Collapsible.Root>
+		{/if}
 	</div>
 
 	<div class="log" bind:this={log}>
@@ -276,9 +292,52 @@
 		background: var(--surface);
 	}
 
+	.workspace.folding {
+		padding-block: var(--space-1);
+	}
+
 	.workspace-label {
 		margin-bottom: var(--space-2);
 		font-size: var(--text-xs);
+	}
+
+	/* Bits UI renders the trigger, so it is reached through this component's .workspace. */
+	.workspace :global(.workspace-toggle) {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-2);
+		width: 100%;
+		min-height: 28px;
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--muted);
+		font-size: var(--text-xs);
+		text-align: left;
+		cursor: pointer;
+	}
+
+	/* A chevron that points down when folded and up when open. */
+	.workspace :global(.workspace-toggle)::after {
+		content: '';
+		flex: none;
+		width: 7px;
+		height: 7px;
+		margin-right: var(--space-1);
+		border-right: 1.5px solid currentColor;
+		border-bottom: 1.5px solid currentColor;
+		rotate: 45deg;
+		translate: 0 -2px;
+	}
+
+	.workspace :global(.workspace-toggle[data-state='open']) {
+		margin-bottom: var(--space-2);
+	}
+
+	.workspace :global(.workspace-toggle[data-state='open'])::after {
+		rotate: 225deg;
+		translate: 0 2px;
 	}
 
 	.workspace-row {
