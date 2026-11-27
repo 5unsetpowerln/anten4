@@ -9,12 +9,14 @@ Markers in the prompt change its behavior:
   SLOW  pause before each text chunk
   TOOL  write a short message and call the Bash tool before answering
   UNVERIFIED  (in a translation prompt) leave the polished text without a yomiyasu record
+  HANG  stop answering after the request starts, until killed (for cancelling)
 A prompt that mentions yomiyasu is a polishing run: it writes final.md from
 draft.md with " (polished)" appended, plus the record the fake yomiyasu verifies.
-Every run reports the plan utilization 0.25 for a "seven_day" window, and its
-result uses, under the --model name (or "fake-default"), 10 input tokens,
-one output token per character of its result, 100 cache creation and 1000
-cache read tokens.
+Every run reports the plan utilization 0.25 for a "seven_day" window. Each run
+makes one API request that uses 10 input tokens, one output token per character
+of its result, 100 cache creation and 1000 cache read tokens: its message_start
+and message_delta stream events report them as the real CLI does, and so does
+its result, under the --model name (or "fake-default").
 """
 import json
 import os
@@ -31,7 +33,7 @@ def value_of(flag):
 
 
 with open(".fake-claude-log.jsonl", "a") as log:
-    log.write(json.dumps({"args": args, "cwd": os.getcwd(), "prompt": prompt}) + "\n")
+    log.write(json.dumps({"args": args, "cwd": os.getcwd(), "prompt": prompt, "pid": os.getpid()}) + "\n")
 
 session_id = value_of("--resume") or value_of("--session-id") or str(uuid.uuid4())
 
@@ -48,6 +50,19 @@ def stream(kind, **data):
 
 def text_delta(text):
     stream("content_block_delta", index=0, delta={"type": "text_delta", "text": text})
+
+
+def usage(output):
+    return {"input_tokens": 10, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 1000, "output_tokens": output}
+
+
+def start_request():
+    stream("message_start", message={"usage": usage(1)})
+
+
+def end_request(text):
+    stream("message_delta", delta={"stop_reason": "end_turn"}, usage=usage(len(text)))
+    stream("message_stop")
 
 
 emit({"type": "system", "subtype": "init", "tools": []})
@@ -73,7 +88,9 @@ def result(text, is_error=False):
 
 
 if "yomiyasu" in prompt:
+    start_request()
     time.sleep(0.5)
+    end_request("done")
     final = open("draft.md").read() + " (polished)"
     with open("final.md", "w") as out:
         out.write(final)
@@ -90,7 +107,7 @@ if "FAIL" in prompt:
     sys.exit(1)
 
 if "TOOL" in prompt:
-    stream("message_start")
+    start_request()
     text_delta("Checking.")
     stream("message_stop")
     emit({
@@ -114,11 +131,13 @@ elif "Summarize" in prompt:
 else:
     answer = ("resumed" if "--resume" in args else "new") + " reply to: " + prompt.strip().splitlines()[-1]
 
-stream("message_start")
+start_request()
+if "HANG" in prompt:
+    time.sleep(600)
 for start in range(0, len(answer), 5):
     if "SLOW" in prompt:
         time.sleep(0.3)
     text_delta(answer[start:start + 5])
-stream("message_stop")
+end_request(answer)
 emit({"type": "assistant", "message": {"content": [{"type": "text", "text": answer}]}})
 result(answer)
