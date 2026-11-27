@@ -10,32 +10,46 @@ export function weekStart(date: Date): Date {
 	return new Date(date.getFullYear(), date.getMonth(), date.getDate() - daysSinceMonday);
 }
 
+export function addDays(date: Date, days: number): Date {
+	return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
+}
+
 export function addWeeks(start: Date, weeks: number): Date {
-	return new Date(start.getFullYear(), start.getMonth(), start.getDate() + 7 * weeks);
+	return addDays(start, 7 * weeks);
 }
 
-/** The `week` URL value: the local date of the week's Monday, e.g. "2026-11-23". */
-export function formatWeek(start: Date): string {
+/** The local date as in URLs and date inputs, e.g. "2026-11-23". */
+export function formatDate(date: Date): string {
 	const pad = (n: number) => String(n).padStart(2, '0');
-	return `${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())}`;
+	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-/** Reads a `week` URL value as the week containing that date, or null if it is not a YYYY-MM-DD date. */
-export function parseWeek(value: string): Date | null {
+/** Reads a YYYY-MM-DD value as 0:00 of that local date, or null if it is not one. */
+export function parseDate(value: string): Date | null {
 	const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
 	if (!match) return null;
 	const [year, month, day] = match.slice(1).map(Number);
 	const date = new Date(year, month - 1, day);
 	// Date rolls invalid days over (2026-02-31 becomes March 3), so check that nothing changed.
 	if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return null;
-	return weekStart(date);
+	return date;
 }
 
-/** "Nov 23 - Nov 29, 2026", or "Dec 28, 2026 - Jan 3, 2027" when the week crosses a year. */
-export function weekLabel(start: Date): string {
-	const last = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
+/** Reads a `week` URL value as the week containing that date, or null if it is not a YYYY-MM-DD date. */
+export function parseWeek(value: string): Date | null {
+	const date = parseDate(value);
+	return date && weekStart(date);
+}
+
+/** "Nov 23 - Nov 29, 2026", or "Dec 28, 2026 - Jan 3, 2027" across years; both days are included. */
+export function rangeLabel(first: Date, last: Date): string {
 	const day = (date: Date) => `${MONTHS[date.getMonth()]} ${date.getDate()}`;
-	return start.getFullYear() === last.getFullYear()
-		? `${day(start)} - ${day(last)}, ${last.getFullYear()}`
-		: `${day(start)}, ${start.getFullYear()} - ${day(last)}, ${last.getFullYear()}`;
+	if (formatDate(first) === formatDate(last)) return `${day(first)}, ${first.getFullYear()}`;
+	return first.getFullYear() === last.getFullYear()
+		? `${day(first)} - ${day(last)}, ${last.getFullYear()}`
+		: `${day(first)}, ${first.getFullYear()} - ${day(last)}, ${last.getFullYear()}`;
+}
+
+export function weekLabel(start: Date): string {
+	return rangeLabel(start, addDays(start, 6));
 }

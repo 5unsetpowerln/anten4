@@ -1,6 +1,6 @@
 import { error } from '@sveltejs/kit';
 import { ApiError, errorMessage, listArticles } from '#lib/api.ts';
-import { addWeeks, formatWeek, parseWeek, weekStart } from '#lib/week.ts';
+import { addWeeks, formatDate, parseWeek, weekStart } from '#lib/week.ts';
 import type { PageLoad } from './$types';
 
 // Loading here (instead of in the component) lets SvelteKit restore the scroll position on "back".
@@ -11,7 +11,7 @@ export const load: PageLoad = async ({ fetch, url }) => {
 	if (start === null) error(400, `"${value}" is not a date; use YYYY-MM-DD`);
 	try {
 		const page = await listArticles(start, addWeeks(start, 1), fetch);
-		return { ...page, start, isThisWeek: formatWeek(start) === formatWeek(thisWeek) };
+		return { ...page, start, isThisWeek: formatDate(start) === formatDate(thisWeek) };
 	} catch (e) {
 		error(e instanceof ApiError ? e.status : 503, errorMessage(e));
 	}

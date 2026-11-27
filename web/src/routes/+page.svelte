@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import ArticleRow from '#lib/ArticleRow.svelte';
-	import { addWeeks, formatWeek, weekLabel } from '#lib/week.ts';
+	import { addWeeks, formatDate, weekLabel } from '#lib/week.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -21,7 +21,7 @@
 
 {#snippet weekLink(name: string, weeks: number, enabled: boolean)}
 	{#if enabled}
-		<a class="btn" href="/?week={formatWeek(addWeeks(data.start, weeks))}">{name}</a>
+		<a class="btn" href="/?week={formatDate(addWeeks(data.start, weeks))}">{name}</a>
 	{:else}
 		<!-- Without an href the link cannot be followed; the role keeps it announced as a disabled link. -->
 		<a class="btn" role="link" aria-disabled="true">{name}</a>

@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { addWeeks, formatWeek, weekLabel, weekStart } from '../src/lib/week.ts';
+import { addWeeks, formatDate, weekLabel, weekStart } from '../src/lib/week.ts';
 
 function row(page: Page, title: string): Locator {
 	return page.getByRole('listitem').filter({ has: page.getByRole('link', { name: title, exact: true }) });
@@ -56,12 +56,12 @@ test('pages the list by week', async ({ page }) => {
 	await expect(page.getByRole('link', { name: 'Next week' })).toHaveAttribute('aria-disabled', 'true');
 	await expect(page.getByRole('link', { name: 'This week' })).toHaveCount(0);
 
-	await page.goto(`/?week=${formatWeek(lastWeek)}`);
+	await page.goto(`/?week=${formatDate(lastWeek)}`);
 	await expect(heading).toHaveText(weekLabel(lastWeek));
 	await expect(page.getByText('No articles in this week.')).toBeVisible();
 	await expect(page.getByRole('link', { name: 'This week' })).toBeVisible();
 	await page.getByRole('link', { name: 'Next week' }).click();
-	await expect(page).toHaveURL(`/?week=${formatWeek(thisWeek)}`);
+	await expect(page).toHaveURL(`/?week=${formatDate(thisWeek)}`);
 	await expect(page.getByRole('link', { name: 'Lighthouse automation' })).toBeVisible();
 
 	await page.goto('/?week=not-a-date');
