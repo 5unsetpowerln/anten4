@@ -23,6 +23,8 @@ use crate::extract::normalize_url;
 use crate::generate::Generation;
 use crate::jobs::{JobEvent, JobKind, Subscription};
 use crate::workspace::Doc;
+use crate::config::MANUAL_SOURCE;
+use crate::offline::{self, Selection};
 use crate::{chat, collect, generate, usage};
 
 /// The API under `/api`; every other path serves the single-page client.
@@ -35,6 +37,12 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/articles/{id}/generate/{kind}", post(start_generation))
         .route("/api/articles/{id}/stream/{kind}", get(stream_job))
         .route("/api/articles/{id}/chat", get(chat_history).post(send_chat))
+        .route("/api/sources", get(sources))
+        .route("/api/offline/status", post(offline_status))
+        .route("/api/offline/run", get(offline_run).post(start_offline_run))
+        .route("/api/offline/cancel", post(cancel_offline_run))
+        .route("/api/offline/stream", get(stream_offline_run))
+        .route("/api/offline/bundle", post(offline_bundle))
         .route("/api/usage", get(usage_summary))
         .route("/api/usage/stream", get(stream_usage))
         .route("/api/{*rest}", any(|| async { AppError::NotFound }))
@@ -233,6 +241,70 @@ fn sse_event(event: JobEvent) -> Event {
         JobEvent::Error(message) => ("error", json!({ "message": message })),
     };
     Event::default().event(name).data(data.to_string())
+}
+
+/// Every source an article can come from: the configured feeds, then the manual source.
+async fn sources(State(app): State<Arc<App>>) -> Json<Vec<Source>> {
+    let feeds = app.config.feeds.iter().map(|feed| Source { name: feed.name.clone(), color: Some(feed.color.clone()) });
+    Json(feeds.chain([Source { name: MANUAL_SOURCE.to_owned(), color: None }]).collect())
+}
+
+async fn offline_status(
+    State(app): State<Arc<App>>,
+    Json(selection): Json<Selection>,
+) -> Result<Json<offline::Status>, AppError> {
+    Ok(Json(offline::status(&app, &selection)?))
+}
+
+/// The latest run, or null before the first one.
+async fn offline_run(State(app): State<Arc<App>>) -> Json<Option<offline::Run>> {
+    Json(app.offline.run())
+}
+
+async fn start_offline_run(
+    State(app): State<Arc<App>>,
+    Json(selection): Json<Selection>,
+) -> Result<(StatusCode, Json<offline::Run>), AppError> {
+    Ok((StatusCode::ACCEPTED, Json(offline::start(&app, selection)?)))
+}
+
+async fn cancel_offline_run(State(app): State<Arc<App>>) -> Result<Json<offline::Run>, AppError> {
+    Ok(Json(offline::cancel(&app)?))
+}
+
+/// Sends the latest run on connect and again whenever it changes.
+async fn stream_offline_run(State(app): State<Arc<App>>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let changes = BroadcastStream::new(app.offline.subscribe()).map(|_| ());
+    let runs = stream::once(async {})
+        .chain(changes)
+        .map(move |()| Ok(Event::default().event("run").data(json!(app.offline.run()).to_string())));
+    Sse::new(runs).keep_alive(KeepAlive::default())
+}
+
+#[derive(Serialize)]
+struct OfflineArticle {
+    #[serde(flatten)]
+    article: ArticleSummary,
+    original: Option<String>,
+    translation: Option<String>,
+    summary: Option<String>,
+}
+
+/// The selected articles with their texts, for the client to save as an offline copy.
+async fn offline_bundle(State(app): State<Arc<App>>, Json(selection): Json<Selection>) -> Result<Json<Value>, AppError> {
+    let articles = summarize(&app, &selection.articles(&app)?)?
+        .into_iter()
+        .map(|article| {
+            let id = article.id;
+            Ok(OfflineArticle {
+                article,
+                original: app.workspace.read(id, Doc::Original)?,
+                translation: app.workspace.read(id, Doc::Translation)?,
+                summary: app.workspace.read(id, Doc::Summary)?,
+            })
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    Ok(Json(json!({ "articles": articles })))
 }
 
 async fn usage_summary(State(app): State<Arc<App>>) -> Result<Json<usage::Summary>, AppError> {

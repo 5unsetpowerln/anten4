@@ -8,6 +8,7 @@ pub mod error;
 pub mod extract;
 pub mod generate;
 pub mod jobs;
+pub mod offline;
 pub mod usage;
 pub mod workspace;
 pub mod yomiyasu;
@@ -35,6 +36,7 @@ pub struct App {
     pub generation_slots: Semaphore,
     pub jobs: Jobs,
     pub usage: Usage,
+    pub offline: offline::Offline,
 }
 
 impl App {
@@ -57,6 +59,7 @@ impl App {
             generation_slots,
             jobs: Jobs::default(),
             usage: Usage::default(),
+            offline: offline::Offline::default(),
         }))
     }
 }
