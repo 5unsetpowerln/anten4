@@ -48,6 +48,32 @@ async fn records_every_feed_an_article_was_found_in() {
 }
 
 #[tokio::test]
+async fn marks_hacker_news_job_posts_as_ads() {
+    let base = common::mock_site().await;
+    let dir = common::scratch_dir();
+    let mut config = common::config(dir.path(), vec![format!("{base}/hn.xml"), format!("{base}/rss.xml")], "claude".into());
+    config.hacker_news_api = format!("{base}/hn/v0");
+    let app = anten4::App::new(config).unwrap();
+
+    collect_once(&app).await;
+
+    let article = |name: &str| {
+        let id = app.db.find_by_url(&format!("{base}/articles/{name}")).unwrap().unwrap();
+        app.db.get_article(id).unwrap().unwrap()
+    };
+    assert_eq!((article("story").hn_id, article("story").ad), (Some(101), Some(false)));
+    assert_eq!((article("job").hn_id, article("job").ad), (Some(102), Some(true)));
+    // The comments page listed first is neither taken as the article nor missed as the item.
+    assert_eq!((article("comments-first").hn_id, article("comments-first").ad), (Some(104), Some(false)));
+    assert_eq!(article("a1").ad, None, "articles from other feeds are not checked");
+    assert_eq!(article("flaky").ad, None, "a failed lookup is not taken as an answer");
+
+    collect_once(&app).await;
+    assert_eq!(article("flaky").ad, Some(false), "and is tried again on the next collection");
+    assert_eq!(common::all_articles(&app).len(), 6);
+}
+
+#[tokio::test]
 async fn extracts_article_body_as_markdown() {
     let base = common::mock_site().await;
     let dir = common::scratch_dir();

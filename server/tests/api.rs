@@ -116,6 +116,7 @@ async fn lists_collected_articles_with_sources_and_shows_details() {
     let detail: Value = reqwest::get(format!("{base}/api/articles/{id}")).await.unwrap().json().await.unwrap();
     assert_eq!(detail["url"], format!("{site}/articles/a1"));
     assert_eq!(detail["sources"], first[1]["sources"]);
+    assert_eq!(detail["ad"], Value::Null, "not a Hacker News item");
     assert_eq!(detail["extract"], json!({ "state": "ready", "error": null }));
     assert!(detail["original"].as_str().unwrap().contains(common::ARTICLE_SENTENCE));
     assert_eq!(detail["translation"], Value::Null);
