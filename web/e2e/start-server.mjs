@@ -26,8 +26,14 @@ timeout_minutes = 1
 yomiyasu_skill_dir = ${JSON.stringify(resolve(web, '../server/tests/fixtures/fake-yomiyasu'))}
 
 [[feeds]]
-name = "Mock"
+name = "Mock News"
 url = "http://127.0.0.1:${sitePort}/rss.xml"
+color = "#ff6600"
+
+[[feeds]]
+name = "Mock Blog"
+url = "http://127.0.0.1:${sitePort}/atom.xml"
+color = "#3366cc"
 `
 );
 

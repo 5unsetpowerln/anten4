@@ -1,4 +1,24 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+
+function row(page: Page, title: string): Locator {
+	return page.getByRole('listitem').filter({ has: page.getByRole('link', { name: title, exact: true }) });
+}
+
+function dotColor(mark: Locator): Promise<string> {
+	return mark.evaluate((el) => getComputedStyle(el, '::before').backgroundColor);
+}
+
+test('marks each article with the feeds it was found in, in their colors', async ({ page }) => {
+	await page.goto('/');
+	const clocks = row(page, 'Chat about clocks').locator('.source');
+	await expect(clocks).toHaveText(['Mock News', 'Mock Blog']);
+	await expect(row(page, 'Lighthouse automation').locator('.source')).toHaveText(['Mock News']);
+	await expect(row(page, 'Blog only story').locator('.source')).toHaveText(['Mock Blog']);
+	expect(await dotColor(clocks.nth(0))).toBe('rgb(255, 102, 0)');
+	expect(await dotColor(clocks.nth(1))).toBe('rgb(51, 102, 204)');
+	// The domain of the article itself is shown next to the marks.
+	await expect(row(page, 'Chat about clocks')).toContainText('127.0.0.1');
+});
 
 test('lists collected articles and reads one as original, translation and summary', async ({ page }) => {
 	await page.goto('/');
@@ -88,5 +108,11 @@ test('adds an article by URL', async ({ page }) => {
 	await expect(page.getByRole('tabpanel').getByText('Engineers studied the problem for weeks').first()).toBeVisible();
 
 	await page.goto('/');
-	await expect(page.getByRole('listitem').first()).toContainText('added');
+	const added = page.getByRole('listitem').first();
+	await expect(added).toContainText('added');
+	const manual = added.locator('.source');
+	await expect(manual).toHaveText(['Manual']);
+	// The manual source has no color of its own and is drawn in the muted text color.
+	const muted = await added.locator('.meta').evaluate((el) => getComputedStyle(el).color);
+	expect(await dotColor(manual)).toBe(muted);
 });

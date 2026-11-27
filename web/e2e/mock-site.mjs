@@ -11,6 +11,13 @@ const feed = `<?xml version="1.0"?>
 <item><title>Narrow screens</title><link>${base}/articles/narrow</link></item>
 </channel></rss>`;
 
+// A second source: one story is also in the RSS feed, one only here.
+const atom = `<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom"><title>Mock Blog</title><id>urn:mock-blog</id><updated>2026-11-27T00:00:00Z</updated>
+<entry><title>Chat about clocks</title><id>urn:clocks</id><updated>2026-11-27T00:00:00Z</updated><link href="${base}/articles/clocks"/></entry>
+<entry><title>Blog only story</title><id>urn:blog-only</id><updated>2026-11-27T00:00:00Z</updated><link href="${base}/articles/blog-only"/></entry>
+</feed>`;
+
 function article(name) {
 	// SLOW makes the fake claude stream its answer in visible steps.
 	const paragraph =
@@ -28,6 +35,10 @@ function article(name) {
 createServer((req, res) => {
 	if (req.url === '/rss.xml') {
 		res.writeHead(200, { 'content-type': 'application/rss+xml' }).end(feed);
+		return;
+	}
+	if (req.url === '/atom.xml') {
+		res.writeHead(200, { 'content-type': 'application/atom+xml' }).end(atom);
 		return;
 	}
 	const match = req.url?.match(/^\/articles\/([\w-]+)$/);
