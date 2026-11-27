@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { relativeTime, resumeCommand } from './format.ts';
+import { compactNumber, percent, relativeTime, resumeCommand, windowLabel } from './format.ts';
 
 describe('relativeTime', () => {
 	const now = Date.parse('2026-11-26T12:00:00Z');
@@ -51,5 +51,30 @@ describe('resumeCommand', () => {
 		expect(resumeCommand({ dir: "/data/it's here", session_id: null })).toBe(
 			"cd '/data/it'\\''s here' && claude"
 		);
+	});
+});
+
+describe('compactNumber', () => {
+	it('shortens large counts to one decimal', () => {
+		expect(compactNumber(0)).toBe('0');
+		expect(compactNumber(999)).toBe('999');
+		expect(compactNumber(1000)).toBe('1K');
+		expect(compactNumber(1234)).toBe('1.2K');
+		expect(compactNumber(1_250_000)).toBe('1.3M');
+		expect(compactNumber(2_500_000_000)).toBe('2.5B');
+	});
+});
+
+describe('plan windows', () => {
+	it('names the windows Claude Code reports', () => {
+		expect(windowLabel('seven_day')).toBe('7d');
+		expect(windowLabel('five_hour')).toBe('5h');
+		expect(windowLabel('seven_day_fable')).toBe('seven day fable');
+	});
+
+	it('shows utilization as a whole percentage', () => {
+		expect(percent(0.1)).toBe('10%');
+		expect(percent(0.256)).toBe('26%');
+		expect(percent(1)).toBe('100%');
 	});
 });

@@ -68,6 +68,36 @@ test('pages the list by week', async ({ page }) => {
 	await expect(page.getByText('"not-a-date" is not a date; use YYYY-MM-DD')).toBeVisible();
 });
 
+test('shows tokens and plan utilization, updated as Claude Code runs', async ({ page }) => {
+	await page.goto('/');
+	const summary = page.getByRole('link', { name: 'Usage' });
+	// The header shows e.g. "950 tokens" or "1.2K tokens".
+	const tokens = async () => {
+		const [, value, unit] = (await summary.innerText()).match(/^([\d.]+)([KMB]?) tokens/) ?? [];
+		return Number(value) * ({ '': 1, K: 1e3, M: 1e6, B: 1e9 } as Record<string, number>)[unit ?? ''];
+	};
+	await expect(summary).toContainText('tokens');
+	const before = await tokens();
+
+	// An article no other test generates for: its translation, summary and polishing are new runs.
+	await page.getByRole('link', { name: 'HN story' }).click();
+	await expect(page.getByRole('tabpanel')).toContainText('Engineers studied the problem for weeks');
+	await page.getByRole('tab', { name: 'Japanese' }).click();
+	await expect(page.getByRole('tabpanel')).toContainText('fake translation (polished)');
+	// The fake claude reports 25% of a seven-day window; no reload happens.
+	await expect(summary).toContainText('7d 25%');
+	await expect.poll(tokens).toBeGreaterThan(before);
+
+	await summary.click();
+	await expect(page.getByRole('heading', { level: 1, name: 'Usage' })).toBeVisible();
+	await expect(page.getByRole('meter', { name: '7d utilization' })).toHaveAttribute('aria-valuenow', '25');
+	const byUse = page.getByRole('table', { name: 'By use' });
+	for (const kind of ['Translation drafts', 'Summary drafts', 'Polishing (yomiyasu)']) {
+		await expect(byUse.getByRole('rowheader', { name: kind })).toBeVisible();
+	}
+	await expect(page.getByRole('table', { name: 'By model' }).getByRole('rowheader', { name: 'haiku' })).toBeVisible();
+});
+
 test('marks Hacker News job posts as ads', async ({ page }) => {
 	await page.goto('/');
 	await expect(row(page, 'Acme is looking for engineers').locator('.ad')).toHaveText('Ad');

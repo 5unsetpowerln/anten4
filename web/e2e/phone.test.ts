@@ -29,4 +29,10 @@ test('fits a 360 px wide screen', async ({ page }) => {
 	expect(box!.x).toBeGreaterThanOrEqual(0);
 	expect(box!.x + box!.width).toBeLessThanOrEqual(360);
 	await expectNoHorizontalScroll(page);
+
+	// The usage tables scroll inside their own box.
+	await page.goto('/usage');
+	await expect(page.getByRole('heading', { level: 1, name: 'Usage' })).toBeVisible();
+	await expect(page.getByRole('table', { name: 'By use' })).toBeVisible();
+	await expectNoHorizontalScroll(page);
 });
