@@ -14,9 +14,11 @@ export type ArticleSummary = {
 	sources: Source[];
 };
 
+/** Every article added in a period, and whether any were added before or after it. */
 export type ArticlePage = {
 	articles: ArticleSummary[];
-	next_before: number | null;
+	has_older: boolean;
+	has_newer: boolean;
 };
 
 export type GenKind = 'translation' | 'summary';
@@ -75,9 +77,9 @@ function post<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T>
 	});
 }
 
-export function listArticles(before: number | null, fetchFn = fetch): Promise<ArticlePage> {
-	const query = before === null ? '' : `?before=${before}`;
-	return request(`/api/articles${query}`, undefined, fetchFn);
+export function listArticles(since: Date, until: Date, fetchFn = fetch): Promise<ArticlePage> {
+	const query = new URLSearchParams({ since: since.toISOString(), until: until.toISOString() });
+	return request(`/api/articles?${query}`, undefined, fetchFn);
 }
 
 export function addArticle(url: string, signal?: AbortSignal): Promise<{ id: number }> {

@@ -1,48 +1,47 @@
 <script lang="ts">
-	import { Button } from 'bits-ui';
 	import { onMount } from 'svelte';
-	import { errorMessage, listArticles } from '#lib/api.ts';
 	import { relativeTime } from '#lib/format.ts';
+	import { addWeeks, formatWeek, weekLabel } from '#lib/week.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 
-	// Reset by every load, extended by "Load more".
-	let articles = $derived(data.articles);
-	let nextBefore = $derived(data.next_before);
-	let loading = $state(false);
-	let error = $state<string | null>(null);
+	const label = $derived(weekLabel(data.start));
 	let now = $state(Date.now());
 
 	onMount(() => {
 		const timer = setInterval(() => (now = Date.now()), 60_000);
 		return () => clearInterval(timer);
 	});
-
-	async function loadMore(before: number) {
-		loading = true;
-		error = null;
-		try {
-			const page = await listArticles(before);
-			articles = [...articles, ...page.articles];
-			nextBefore = page.next_before;
-		} catch (e) {
-			error = errorMessage(e);
-		} finally {
-			loading = false;
-		}
-	}
 </script>
 
 <svelte:head>
-	<title>anten4</title>
+	<title>{data.isThisWeek ? 'anten4' : `${label} - anten4`}</title>
 </svelte:head>
 
-{#if articles.length === 0}
-	<p class="muted">No articles yet. Use "Add link" to add one.</p>
+{#snippet weekLink(name: string, weeks: number, enabled: boolean)}
+	{#if enabled}
+		<a class="btn" href="/?week={formatWeek(addWeeks(data.start, weeks))}">{name}</a>
+	{:else}
+		<!-- Without an href the link cannot be followed; the role keeps it announced as a disabled link. -->
+		<a class="btn" role="link" aria-disabled="true">{name}</a>
+	{/if}
+{/snippet}
+
+<nav class="weeks" aria-label="Weeks">
+	<h1>{label}</h1>
+	{@render weekLink('Previous week', -1, data.has_older)}
+	{#if !data.isThisWeek}
+		<a class="btn ghost" href="/">This week</a>
+	{/if}
+	{@render weekLink('Next week', 1, data.has_newer)}
+</nav>
+
+{#if data.articles.length === 0}
+	<p class="muted">No articles in this week.</p>
 {:else}
 	<ul>
-		{#each articles as article (article.id)}
+		{#each data.articles as article (article.id)}
 			<li>
 				<a href="/articles/{article.id}">{article.title}</a>
 				<div class="meta">
@@ -59,19 +58,27 @@
 	</ul>
 {/if}
 
-{#if nextBefore !== null}
-	{@const before = nextBefore}
-	<div class="more">
-		<Button.Root class="btn" disabled={loading} onclick={() => loadMore(before)}>
-			{loading ? 'Loading...' : 'Load more'}
-		</Button.Root>
-		{#if error}
-			<p class="error" role="alert">{error}</p>
-		{/if}
-	</div>
-{/if}
-
 <style>
+	.weeks {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-2);
+		margin-bottom: var(--space-2);
+	}
+
+	.weeks h1 {
+		flex-basis: 100%;
+		margin: 0;
+		font-size: 1.125rem;
+		text-align: center;
+	}
+
+	.weeks a {
+		text-decoration: none;
+	}
+
 	ul {
 		margin: 0;
 		padding: 0;
@@ -138,17 +145,5 @@
 
 	time {
 		flex: none;
-	}
-
-	.more {
-		display: grid;
-		justify-items: center;
-		gap: var(--space-2);
-		margin-top: var(--space-5);
-	}
-
-	.more p {
-		margin: 0;
-		font-size: var(--text-sm);
 	}
 </style>
