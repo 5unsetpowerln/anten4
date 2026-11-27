@@ -60,6 +60,16 @@ async fn real_claude_translates_and_summarizes_into_japanese_polished_by_yomiyas
         let runs = std::fs::read_dir(polish_dir.join(".yomiyasu/runs")).unwrap().count();
         assert!(runs >= 1, "yomiyasu recorded its checks");
     }
+
+    // The real CLI's results and rate limit events are read into the usage summary.
+    let usage = anten4::usage::summary(&app.db).unwrap();
+    for kind in ["translation", "summary", "polish"] {
+        let row = usage.by_kind.iter().find(|row| row.name == kind).unwrap_or_else(|| panic!("{kind}: {usage:?}"));
+        assert!(row.tokens.output > 0 && row.tokens.input + row.tokens.cache_read > 0, "{kind}: {usage:?}");
+    }
+    assert!(usage.by_model.iter().any(|row| row.name.contains("sonnet")), "{usage:?}");
+    assert!(!usage.plan.is_empty(), "the CLI reported the plan utilization: {usage:?}");
+    assert!(usage.plan.iter().all(|w| (0.0..=1.0).contains(&w.utilization)), "{usage:?}");
 }
 
 #[tokio::test]

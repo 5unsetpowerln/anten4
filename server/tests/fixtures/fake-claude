@@ -11,6 +11,10 @@ Markers in the prompt change its behavior:
   UNVERIFIED  (in a translation prompt) leave the polished text without a yomiyasu record
 A prompt that mentions yomiyasu is a polishing run: it writes final.md from
 draft.md with " (polished)" appended, plus the record the fake yomiyasu verifies.
+Every run reports the plan utilization 0.25 for a "seven_day" window, and its
+result uses, under the --model name (or "fake-default"), 10 input tokens,
+one output token per character of its result, 100 cache creation and 1000
+cache read tokens.
 """
 import json
 import os
@@ -47,6 +51,26 @@ def text_delta(text):
 
 
 emit({"type": "system", "subtype": "init", "tools": []})
+emit({
+    "type": "rate_limit_event",
+    "rate_limit_info": {
+        "status": "allowed",
+        "rateLimitType": "seven_day",
+        "unifiedWindows": {"seven_day": {"utilization": 0.25, "resetsAt": 1796000000, "status": "allowed"}},
+    },
+})
+
+
+def result(text, is_error=False):
+    model = value_of("--model") or "fake-default"
+    usage = {
+        "inputTokens": 10,
+        "outputTokens": len(text),
+        "cacheCreationInputTokens": 100,
+        "cacheReadInputTokens": 1000,
+    }
+    emit({"type": "result", "subtype": "success", "is_error": is_error, "result": text, "modelUsage": {model: usage}})
+
 
 if "yomiyasu" in prompt:
     time.sleep(0.5)
@@ -58,11 +82,11 @@ if "yomiyasu" in prompt:
         os.makedirs(state, exist_ok=True)
         with open(os.path.join(state, "fake-record"), "w") as out:
             out.write(final)
-    emit({"type": "result", "subtype": "success", "is_error": False, "result": "done"})
+    result("done")
     sys.exit(0)
 
 if "FAIL" in prompt:
-    emit({"type": "result", "subtype": "success", "is_error": True, "result": "fake failure"})
+    result("fake failure", is_error=True)
     sys.exit(1)
 
 if "TOOL" in prompt:
@@ -97,4 +121,4 @@ for start in range(0, len(answer), 5):
     text_delta(answer[start:start + 5])
 stream("message_stop")
 emit({"type": "assistant", "message": {"content": [{"type": "text", "text": answer}]}})
-emit({"type": "result", "subtype": "success", "is_error": False, "result": answer})
+result(answer)
