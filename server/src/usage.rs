@@ -132,21 +132,41 @@ impl Meter<'_> {
     }
 }
 
-pub fn summary(db: &Db) -> anyhow::Result<Summary> {
-    let breakdown = |rows: Vec<(String, Tokens)>| -> Vec<Breakdown> {
-        rows.into_iter().map(|(name, tokens)| Breakdown { total: tokens.total(), name, tokens }).collect()
-    };
-    let by_kind = breakdown(db.usage_by("kind")?);
+/// What the runs for one article used.
+#[derive(Debug, Serialize)]
+pub struct ArticleUsage {
+    pub tokens: Tokens,
+    pub total: i64,
+    pub by_kind: Vec<Breakdown>,
+}
+
+fn breakdown(rows: Vec<(String, Tokens)>) -> Vec<Breakdown> {
+    rows.into_iter().map(|(name, tokens)| Breakdown { total: tokens.total(), name, tokens }).collect()
+}
+
+fn sum(rows: &[Breakdown]) -> Tokens {
     let mut tokens = Tokens::default();
-    for row in &by_kind {
+    for row in rows {
         tokens.add(&row.tokens);
     }
+    tokens
+}
+
+pub fn summary(db: &Db) -> anyhow::Result<Summary> {
+    let by_kind = breakdown(db.usage_by("kind", None)?);
+    let tokens = sum(&by_kind);
     Ok(Summary {
         total: tokens.total(),
         tokens,
         by_kind,
-        by_model: breakdown(db.usage_by("model")?),
+        by_model: breakdown(db.usage_by("model", None)?),
         counting_since: db.first_usage_at()?,
         plan: db.plan_windows()?,
     })
+}
+
+pub fn for_article(db: &Db, article_id: i64) -> anyhow::Result<ArticleUsage> {
+    let by_kind = breakdown(db.usage_by("kind", Some(article_id))?);
+    let tokens = sum(&by_kind);
+    Ok(ArticleUsage { total: tokens.total(), tokens, by_kind })
 }

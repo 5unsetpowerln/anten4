@@ -264,16 +264,17 @@ impl Db {
         Ok(())
     }
 
-    /// Token totals grouped by `column` (`kind` or `model`), largest total first.
-    pub fn usage_by(&self, column: &str) -> anyhow::Result<Vec<(String, Tokens)>> {
+    /// Token totals grouped by `column` (`kind` or `model`), largest total first;
+    /// only the runs for one article when `article_id` is given.
+    pub fn usage_by(&self, column: &str, article_id: Option<i64>) -> anyhow::Result<Vec<(String, Tokens)>> {
         anyhow::ensure!(matches!(column, "kind" | "model"), "cannot group usage by {column}");
         let conn = self.conn();
         let mut stmt = conn.prepare(&format!(
             "SELECT {column}, SUM(input_tokens), SUM(output_tokens), SUM(cache_creation_tokens), \
-             SUM(cache_read_tokens) FROM claude_usage GROUP BY {column} \
+             SUM(cache_read_tokens) FROM claude_usage WHERE ?1 IS NULL OR article_id = ?1 GROUP BY {column} \
              ORDER BY SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens) DESC, {column}"
         ))?;
-        let rows = stmt.query_map([], |row| {
+        let rows = stmt.query_map([article_id], |row| {
             Ok((
                 row.get(0)?,
                 Tokens { input: row.get(1)?, output: row.get(2)?, cache_creation: row.get(3)?, cache_read: row.get(4)? },

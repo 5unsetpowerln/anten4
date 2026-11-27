@@ -151,6 +151,8 @@ struct ArticleDetail {
     summary: Option<String>,
     running: Running,
     workspace: WorkspaceInfo,
+    /// Tokens used by this article's runs (generation, polishing and chat).
+    usage: usage::ArticleUsage,
 }
 
 #[derive(Serialize)]
@@ -188,6 +190,7 @@ async fn detail(State(app): State<Arc<App>>, Path(id): Path<i64>) -> Result<Json
             chat: running(JobKind::Chat),
         },
         workspace: WorkspaceInfo { dir: app.workspace.dir(id).display().to_string(), session_id: article.session_id },
+        usage: usage::for_article(&app.db, id)?,
     }))
 }
 
