@@ -16,6 +16,9 @@ static_dir = "/home/me/anten4/web/build"
 # How often every feed is fetched.
 poll_interval_minutes = 30
 
+# The Hacker News API, used to mark Hacker News job posts as ads.
+hacker_news_api = "https://hacker-news.firebaseio.com/v0"
+
 [claude]
 # The claude CLI. It runs with your logged-in subscription; ANTHROPIC_API_KEY
 # is removed from its environment.

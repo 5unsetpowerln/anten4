@@ -12,6 +12,8 @@ pub struct Config {
     pub data_dir: PathBuf,
     pub static_dir: PathBuf,
     pub poll_interval_minutes: u64,
+    /// The Hacker News API (e.g. https://hacker-news.firebaseio.com/v0), used to tell job ads from stories.
+    pub hacker_news_api: String,
     pub claude: ClaudeConfig,
     pub feeds: Vec<Feed>,
 }

@@ -45,6 +45,8 @@ struct ArticleSummary {
     domain: String,
     added_at: DateTime<Utc>,
     sources: Vec<Source>,
+    /// True for Hacker News job posts; null until checked and for articles not from Hacker News.
+    ad: Option<bool>,
 }
 
 /// Where the article was found: a feed, or the manual source for articles added by URL.
@@ -79,6 +81,7 @@ fn summarize(app: &App, articles: &[Article]) -> anyhow::Result<Vec<ArticleSumma
                 domain,
                 added_at: article.added_at,
                 sources,
+                ad: article.ad,
             }
         })
         .collect())

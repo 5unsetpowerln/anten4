@@ -15,7 +15,9 @@ CREATE TABLE IF NOT EXISTS articles (
     added_at TEXT NOT NULL,
     extract_state TEXT NOT NULL DEFAULT 'pending',
     extract_error TEXT,
-    session_id TEXT
+    session_id TEXT,
+    hn_id INTEGER,
+    ad INTEGER
 );
 CREATE INDEX IF NOT EXISTS articles_added_at ON articles(added_at);
 CREATE TABLE IF NOT EXISTS chat_messages (
@@ -69,6 +71,10 @@ pub struct Article {
     pub extract_state: ExtractState,
     pub extract_error: Option<String>,
     pub session_id: Option<String>,
+    /// The Hacker News item the article was found as, if any.
+    pub hn_id: Option<i64>,
+    /// Whether the article is an ad (a Hacker News job post); None until checked, and for non-HN articles.
+    pub ad: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -118,7 +124,7 @@ fn parse_timestamp(s: &str) -> rusqlite::Result<DateTime<Utc>> {
         .map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))
 }
 
-const ARTICLE_COLUMNS: &str = "id, url, title, added_at, extract_state, extract_error, session_id";
+const ARTICLE_COLUMNS: &str = "id, url, title, added_at, extract_state, extract_error, session_id, hn_id, ad";
 
 fn article_from_row(row: &Row) -> rusqlite::Result<Article> {
     Ok(Article {
@@ -129,6 +135,8 @@ fn article_from_row(row: &Row) -> rusqlite::Result<Article> {
         extract_state: ExtractState::parse(&row.get::<_, String>(4)?)?,
         extract_error: row.get(5)?,
         session_id: row.get(6)?,
+        hn_id: row.get(7)?,
+        ad: row.get(8)?,
     })
 }
 
@@ -190,6 +198,25 @@ impl Db {
     pub fn has_added_since(&self, time: DateTime<Utc>) -> anyhow::Result<bool> {
         let sql = "SELECT EXISTS (SELECT 1 FROM articles WHERE added_at >= ?1)";
         Ok(self.conn().query_row(sql, [timestamp(time)], |row| row.get(0))?)
+    }
+
+    /// Links the article to its Hacker News item, unless it already is.
+    pub fn set_hn_id(&self, article_id: i64, hn_id: i64) -> anyhow::Result<()> {
+        self.conn().execute("UPDATE articles SET hn_id = ?2 WHERE id = ?1 AND hn_id IS NULL", params![article_id, hn_id])?;
+        Ok(())
+    }
+
+    /// Articles linked to a Hacker News item whose type has not been checked yet, as (id, item id).
+    pub fn unchecked_hn_items(&self) -> anyhow::Result<Vec<(i64, i64)>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT id, hn_id FROM articles WHERE hn_id IS NOT NULL AND ad IS NULL ORDER BY id")?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn set_ad(&self, article_id: i64, ad: bool) -> anyhow::Result<()> {
+        self.conn().execute("UPDATE articles SET ad = ?2 WHERE id = ?1", params![article_id, ad])?;
+        Ok(())
     }
 
     /// Records that the article was found in `source` (a feed name, or the manual source).
