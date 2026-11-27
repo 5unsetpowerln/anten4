@@ -193,7 +193,8 @@ async fn chats_over_http() {
     let base = serve(app).await;
     let client = reqwest::Client::new();
 
-    let sent = client.post(format!("{base}/api/articles/{id}/chat")).json(&json!({ "message": "TOOL hello" })).send();
+    // SLOW keeps the turn running until the stream below subscribes; a turn that already ended streams only `done`.
+    let sent = client.post(format!("{base}/api/articles/{id}/chat")).json(&json!({ "message": "SLOW TOOL hello" })).send();
     assert_eq!(sent.await.unwrap().status(), StatusCode::ACCEPTED);
     let events = read_sse(&format!("{base}/api/articles/{id}/stream/chat")).await;
     assert!(events.contains(&("tool".to_owned(), json!({ "name": "Bash", "input": "echo hi" }))), "{events:?}");
