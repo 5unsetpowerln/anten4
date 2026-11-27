@@ -12,6 +12,8 @@ export type ArticleSummary = {
 	domain: string;
 	added_at: string;
 	sources: Source[];
+	/** True for Hacker News job posts; null until checked and for articles not from Hacker News. */
+	ad: boolean | null;
 };
 
 /** Every article added in a period, and whether any were added before or after it. */

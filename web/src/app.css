@@ -175,6 +175,19 @@ textarea {
 	box-shadow: var(--focus-ring);
 }
 
+/* Marks an ad (a Hacker News job post) in the article list and on its page. */
+.ad {
+	flex: none;
+	padding: 0 5px;
+	border: 1px solid currentColor;
+	border-radius: 4px;
+	font-size: 0.6875rem;
+	font-weight: 700;
+	line-height: 1.5;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+}
+
 .muted {
 	color: var(--muted);
 }

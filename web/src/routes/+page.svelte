@@ -45,6 +45,9 @@
 			<li>
 				<a href="/articles/{article.id}">{article.title}</a>
 				<div class="meta">
+					{#if article.ad}
+						<span class="ad">Ad</span>
+					{/if}
 					{#each article.sources as source (source.name)}
 						<span class="source" style:--source-color={source.color}>{source.name}</span>
 					{/each}

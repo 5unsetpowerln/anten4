@@ -156,6 +156,9 @@
 		<header>
 			<h1>{article.title}</h1>
 			<p class="meta">
+				{#if article.ad}
+					<span class="ad">Ad</span>
+				{/if}
 				<span>{article.domain}</span>
 				<span aria-hidden="true">&middot;</span>
 				<time datetime={article.added_at} title={new Date(article.added_at).toLocaleString()}>
