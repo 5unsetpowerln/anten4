@@ -1,9 +1,11 @@
 # anten4
 
-A personal news reader. The server collects RSS and Atom feeds into one list,
-storing an article found in several feeds once and marking it with each feed in
-that feed's color, extracts each article as Markdown, and uses Claude Code (your
-logged-in subscription, not the API) to:
+A personal news reader. The server collects RSS and Atom feeds into one list
+paged by week, storing an article found in several feeds once and marking it
+with each feed in that feed's color. Hacker News job posts, which its feed does
+not mark, are looked up in the Hacker News API and labeled as ads. The server
+extracts each article as Markdown and uses Claude Code (your logged-in
+subscription, not the API) to:
 
 - translate the article into Japanese and summarize it in Japanese, on first open,
   each polished with [yomiyasu](https://github.com/nanaism/yomiyasu) before it is saved;
