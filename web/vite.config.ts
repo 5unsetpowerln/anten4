@@ -11,7 +11,9 @@ export default defineConfig({
 					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
 			},
 			// SPA: the Rust server serves build/ and falls back to index.html for client routes.
-			adapter: adapter({ fallback: 'index.html' })
+			adapter: adapter({ fallback: 'index.html' }),
+			// Besides checking when the tab regains focus, check for a new deployment every minute.
+			version: { pollInterval: 60_000 }
 		})
 	],
 	server: {

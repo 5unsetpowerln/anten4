@@ -1,10 +1,18 @@
 <script lang="ts">
 	import '../app.css';
+	import { beforeNavigate } from '$app/navigation';
+	import { updated } from '$app/state';
 	import favicon from '#lib/assets/favicon.svg';
 	import AddLink from '#lib/AddLink.svelte';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
+
+	// The app switches pages without reloading, so an open tab keeps running the client it loaded.
+	// Once SvelteKit sees that a new one was deployed, load the next page from the server instead.
+	beforeNavigate(({ willUnload, to }) => {
+		if (updated.current && !willUnload && to?.url) location.href = to.url.href;
+	});
 </script>
 
 <svelte:head>
