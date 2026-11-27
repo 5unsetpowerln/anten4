@@ -17,6 +17,7 @@ writeFileSync(
 data_dir = ${JSON.stringify(resolve(work, 'data'))}
 static_dir = ${JSON.stringify(resolve(web, 'build'))}
 poll_interval_minutes = 60
+hacker_news_api = "http://127.0.0.1:${sitePort}/hn/v0"
 
 [claude]
 bin = ${JSON.stringify(resolve(web, '../server/tests/fixtures/fake-claude'))}
@@ -34,6 +35,11 @@ color = "#ff6600"
 name = "Mock Blog"
 url = "http://127.0.0.1:${sitePort}/atom.xml"
 color = "#3366cc"
+
+[[feeds]]
+name = "Mock HN"
+url = "http://127.0.0.1:${sitePort}/hn.xml"
+color = "#22aa55"
 `
 );
 

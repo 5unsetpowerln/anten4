@@ -34,6 +34,16 @@ test('pages the list by week', async ({ page }) => {
 	await expect(page.getByText('"not-a-date" is not a date; use YYYY-MM-DD')).toBeVisible();
 });
 
+test('marks Hacker News job posts as ads', async ({ page }) => {
+	await page.goto('/');
+	await expect(row(page, 'Acme is looking for engineers').locator('.ad')).toHaveText('Ad');
+	await expect(row(page, 'HN story').locator('.ad')).toHaveCount(0);
+	await expect(row(page, 'Lighthouse automation').locator('.ad')).toHaveCount(0);
+
+	await page.getByRole('link', { name: 'Acme is looking for engineers' }).click();
+	await expect(page.getByRole('article').locator('header .ad')).toHaveText('Ad');
+});
+
 test('marks each article with the feeds it was found in, in their colors', async ({ page }) => {
 	await page.goto('/');
 	const clocks = row(page, 'Chat about clocks').locator('.source');

@@ -32,7 +32,24 @@ function article(name) {
 <p>${paragraph}</p></article></body></html>`;
 }
 
+// A Hacker News feed with a story and a job post (an ad), and the API that tells them apart.
+const hn = `<?xml version="1.0"?>
+<rss version="2.0"><channel><title>Mock HN</title><link>${base}</link><description>mock</description>
+<item><title>HN story</title><link>${base}/articles/hn-story</link><comments>https://news.ycombinator.com/item?id=901</comments></item>
+<item><title>Acme is looking for engineers</title><link>${base}/articles/hn-job</link><comments>https://news.ycombinator.com/item?id=902</comments></item>
+</channel></rss>`;
+
 createServer((req, res) => {
+	if (req.url === '/hn.xml') {
+		res.writeHead(200, { 'content-type': 'application/rss+xml' }).end(hn);
+		return;
+	}
+	const item = req.url?.match(/^\/hn\/v0\/item\/(\d+)\.json$/);
+	if (item) {
+		const type = item[1] === '902' ? 'job' : 'story';
+		res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ id: Number(item[1]), type }));
+		return;
+	}
 	if (req.url === '/rss.xml') {
 		res.writeHead(200, { 'content-type': 'application/rss+xml' }).end(feed);
 		return;
