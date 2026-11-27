@@ -1,9 +1,17 @@
+/** A feed the article was found in, or "Manual" for articles added by URL. */
+export type Source = {
+	name: string;
+	/** The feed's configured #RRGGBB color; null for the manual source and removed feeds. */
+	color: string | null;
+};
+
 export type ArticleSummary = {
 	id: number;
 	title: string;
 	url: string;
 	domain: string;
 	added_at: string;
+	sources: Source[];
 };
 
 export type ArticlePage = {

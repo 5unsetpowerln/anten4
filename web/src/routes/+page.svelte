@@ -46,6 +46,9 @@
 			<li>
 				<a href="/articles/{article.id}">{article.title}</a>
 				<div class="meta">
+					{#each article.sources as source (source.name)}
+						<span class="source" style:--source-color={source.color}>{source.name}</span>
+					{/each}
 					<span class="domain">{article.domain}</span>
 					<time datetime={article.added_at} title={new Date(article.added_at).toLocaleString()}>
 						{relativeTime(article.added_at, now)}
@@ -100,13 +103,33 @@
 
 	.meta {
 		display: flex;
-		gap: var(--space-2);
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-1) var(--space-2);
 		margin-top: var(--space-1);
 		color: var(--muted);
 		font-size: var(--text-xs);
 	}
 
+	.source {
+		display: inline-flex;
+		flex: none;
+		align-items: center;
+		gap: 5px;
+		font-weight: 600;
+	}
+
+	/* The colored dot is the source's mark; sources without a color (manual) get the muted color. */
+	.source::before {
+		content: '';
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+		background: var(--source-color, var(--muted));
+	}
+
 	.domain {
+		max-width: 100%;
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
