@@ -9,6 +9,7 @@ describe('parseStreamEvent', () => {
 			name: 'WebSearch',
 			input: 'rust 1.97 release'
 		});
+		expect(parseStreamEvent('stage', '{"stage":"polishing"}')).toEqual({ type: 'stage', stage: 'polishing' });
 		expect(parseStreamEvent('done', '{}')).toEqual({ type: 'done' });
 		expect(parseStreamEvent('error', '{"message":"boom"}')).toEqual({
 			type: 'error',
@@ -26,6 +27,7 @@ describe('parseStreamEvent', () => {
 			['text', '{"text":1}'],
 			['text', 'null'],
 			['tool', '{"name":"WebSearch"}'],
+			['stage', '{}'],
 			['error', '{}']
 		] as const) {
 			expect(parseStreamEvent(type, data)).toEqual({

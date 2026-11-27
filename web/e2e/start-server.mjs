@@ -23,6 +23,7 @@ bin = ${JSON.stringify(resolve(web, '../server/tests/fixtures/fake-claude'))}
 generation_model = "haiku"
 max_concurrent_generations = 2
 timeout_minutes = 1
+yomiyasu_skill_dir = ${JSON.stringify(resolve(web, '../server/tests/fixtures/fake-yomiyasu'))}
 
 [[feeds]]
 name = "Mock"

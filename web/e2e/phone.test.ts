@@ -19,7 +19,7 @@ test('fits a 360 px wide screen', async ({ page }) => {
 	await expectNoHorizontalScroll(page);
 
 	await page.getByRole('tab', { name: 'Japanese' }).click();
-	await expect(page.getByRole('tabpanel')).toContainText('fake translation');
+	await expect(page.getByRole('tabpanel')).toContainText('fake translation (polished)');
 	await expectNoHorizontalScroll(page);
 
 	await page.getByRole('button', { name: 'Chat' }).click();

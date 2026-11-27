@@ -10,23 +10,31 @@ test('lists collected articles and reads one as original, translation and summar
 	const panel = page.getByRole('tabpanel');
 	await expect(panel.getByText('Engineers studied the problem for weeks').first()).toBeVisible();
 
-	// Opening the article starts both generations; the translation streams in while it is generated.
+	// Opening the article starts both generations; the translation draft streams in while it is written,
 	await page.getByRole('tab', { name: 'Japanese' }).click();
 	await expect(async () => {
 		const text = await panel.innerText();
 		expect(text).toContain('Generating...');
 		expect(text).toContain('fake');
 	}).toPass({ intervals: [50] });
-	await expect(panel).toContainText('fake translation');
-	await expect(panel).not.toContainText('Generating...');
+	// stays on screen while yomiyasu polishes it,
+	await expect(async () => {
+		const text = await panel.innerText();
+		expect(text).toContain('Polishing with yomiyasu...');
+		expect(text).toContain('fake translation');
+		expect(text).not.toContain('(polished)');
+	}).toPass({ intervals: [50] });
+	// and is replaced by the polished text.
+	await expect(panel).toContainText('fake translation (polished)');
+	await expect(panel).not.toContainText('Polishing with yomiyasu');
 
 	await page.getByRole('tab', { name: 'Summary' }).click();
-	await expect(panel).toContainText('fake summary');
+	await expect(panel).toContainText('fake summary (polished)');
 
 	// Saved results are shown again after a reload.
 	await page.reload();
 	await page.getByRole('tab', { name: 'Japanese' }).click();
-	await expect(page.getByRole('tabpanel')).toContainText('fake translation');
+	await expect(page.getByRole('tabpanel')).toContainText('fake translation (polished)');
 });
 
 test('chats with Claude in one session per article', async ({ page }) => {
