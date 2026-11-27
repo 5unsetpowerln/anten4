@@ -1,7 +1,7 @@
 <script lang="ts">
 	import '../app.css';
 	import { beforeNavigate } from '$app/navigation';
-	import { updated } from '$app/state';
+	import { page, updated } from '$app/state';
 	import { onMount } from 'svelte';
 	import favicon from '#lib/assets/favicon.svg';
 	import AddLink from '#lib/AddLink.svelte';
@@ -18,32 +18,38 @@
 	beforeNavigate(({ willUnload, to }) => {
 		if (updated.current && !willUnload && to?.url) location.href = to.url.href;
 	});
+
+	// An article's page splits the screen below the header between the article and its chat,
+	// each scrolling on its own, so the chat stays in view while reading.
+	const split = $derived(page.route.id === '/articles/[id]');
 </script>
 
 <svelte:head>
 	<link rel="icon" href={favicon} />
 </svelte:head>
 
-<header>
-	<div class="bar">
-		<a class="brand" href="/">anten4</a>
-		<a class="usage" href="/usage" aria-label="Usage">
-			{#if usage.summary}
-				<span>{compactNumber(usage.summary.total)} tokens</span>
-				{#each usage.summary.plan as window (window.name)}
-					<span>{windowLabel(window.name)} {percent(window.utilization)}</span>
-				{/each}
-			{:else}
-				<span>Usage</span>
-			{/if}
-		</a>
-		<AddLink />
-	</div>
-</header>
+<div class:split>
+	<header>
+		<div class="bar">
+			<a class="brand" href="/">anten4</a>
+			<a class="usage" href="/usage" aria-label="Usage">
+				{#if usage.summary}
+					<span>{compactNumber(usage.summary.total)} tokens</span>
+					{#each usage.summary.plan as window (window.name)}
+						<span>{windowLabel(window.name)} {percent(window.utilization)}</span>
+					{/each}
+				{:else}
+					<span>Usage</span>
+				{/if}
+			</a>
+			<AddLink />
+		</div>
+	</header>
 
-<main>
-	{@render children()}
-</main>
+	<main>
+		{@render children()}
+	</main>
+</div>
 
 <style>
 	header {
@@ -94,5 +100,18 @@
 	main {
 		padding-top: var(--space-5);
 		padding-bottom: var(--space-7);
+	}
+
+	.split {
+		display: flex;
+		flex-direction: column;
+		height: 100dvh;
+	}
+
+	.split main {
+		flex: 1;
+		min-height: 0;
+		max-width: none;
+		padding: 0;
 	}
 </style>

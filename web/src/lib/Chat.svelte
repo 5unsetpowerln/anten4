@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { Button, Dialog, Tooltip } from 'bits-ui';
-	import { onDestroy, tick } from 'svelte';
+	import { Button, Tooltip } from 'bits-ui';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import Markdown from './Markdown.svelte';
 	import {
 		ApiError,
@@ -27,7 +27,6 @@
 	/** The running turn as it streams in: text interleaved with the tools Claude used. */
 	type Segment = { kind: 'text'; text: string } | { kind: 'tool'; name: string; input: string };
 
-	let open = $state(false);
 	let messages = $state<ChatMessage[]>([]);
 	let live = $state<Segment[]>([]);
 	let running = $state(false);
@@ -35,6 +34,7 @@
 	let draft = $state('');
 	let log = $state<HTMLElement | null>(null);
 	let stopStream: (() => void) | null = null;
+	let destroyed = false;
 
 	const command = $derived(resumeCommand(workspace));
 
@@ -43,7 +43,16 @@
 		stopStream = null;
 	}
 
-	onDestroy(stop);
+	onMount(async () => {
+		running = await refresh();
+		if (running) follow();
+	});
+
+	onDestroy(() => {
+		destroyed = true;
+		stop();
+		clearTimeout(copyTimer);
+	});
 
 	/** Re-reads the saved history; returns whether a turn is running. */
 	async function refresh(): Promise<boolean> {
@@ -57,17 +66,10 @@
 		}
 	}
 
-	async function onOpenChange(next: boolean) {
-		stop();
-		if (!next) return;
-		notice = null;
-		live = [];
-		running = await refresh();
-		if (running && open) follow();
-	}
-
 	function follow() {
 		stop();
+		// A stream opened after the page was left would never be closed.
+		if (destroyed) return;
 		running = true;
 		stopStream = openStream(
 			articleId,
@@ -102,13 +104,13 @@
 		} catch (e) {
 			notice = errorMessage(e);
 			// 409: a turn started elsewhere is still running, so show that one.
-			if (e instanceof ApiError && e.status === 409 && open) follow();
+			if (e instanceof ApiError && e.status === 409) follow();
 			else running = false;
 			return;
 		}
 		draft = '';
 		await refresh();
-		if (open) follow();
+		follow();
 	}
 
 	function onkeydown(event: KeyboardEvent) {
@@ -158,8 +160,6 @@
 		}, 1500);
 	}
 
-	onDestroy(() => clearTimeout(copyTimer));
-
 	const tooltipText = $derived(
 		{
 			idle: 'Copy command',
@@ -169,94 +169,82 @@
 	);
 </script>
 
-<Dialog.Root bind:open {onOpenChange}>
-	<Dialog.Trigger class="btn">Chat</Dialog.Trigger>
-	<Dialog.Portal>
-		<Dialog.Overlay class="overlay" />
-		<Dialog.Content class="chat-sheet">
-			<div class="head">
-				<Dialog.Title class="chat-title">Chat</Dialog.Title>
-				<Dialog.Close class="btn ghost">Close</Dialog.Close>
-			</div>
+<section class="chat" aria-label="Chat">
+	<div class="workspace">
+		<div class="workspace-label muted">Continue this session in a terminal on the server</div>
+		<div class="workspace-row">
+			<code bind:this={commandElement}>{command}</code>
+			<Tooltip.Provider>
+				<Tooltip.Root bind:open={tooltipOpen} delayDuration={300} disableCloseOnTriggerClick>
+					<Tooltip.Trigger class="btn" onclick={copy}>Copy</Tooltip.Trigger>
+					<Tooltip.Portal>
+						<Tooltip.Content class="chat-tooltip" side="bottom" sideOffset={6}>
+							{tooltipText}
+						</Tooltip.Content>
+					</Tooltip.Portal>
+				</Tooltip.Root>
+			</Tooltip.Provider>
+		</div>
+	</div>
 
-			<div class="workspace">
-				<div class="workspace-label muted">Continue this session in a terminal on the server</div>
-				<div class="workspace-row">
-					<code bind:this={commandElement}>{command}</code>
-					<Tooltip.Provider>
-						<Tooltip.Root bind:open={tooltipOpen} delayDuration={300} disableCloseOnTriggerClick>
-							<Tooltip.Trigger class="btn" onclick={copy}>Copy</Tooltip.Trigger>
-							<Tooltip.Portal>
-								<Tooltip.Content class="chat-tooltip" side="bottom" sideOffset={6}>
-									{tooltipText}
-								</Tooltip.Content>
-							</Tooltip.Portal>
-						</Tooltip.Root>
-					</Tooltip.Provider>
+	<div class="log" bind:this={log}>
+		{#if messages.length === 0 && !running}
+			<p class="muted">Ask Claude anything about this article.</p>
+		{/if}
+		{#each messages as message (message.id)}
+			{#if message.role === 'user'}
+				<div class="message user">{message.content}</div>
+			{:else}
+				<div class="message {message.role}"><Markdown source={message.content} /></div>
+			{/if}
+		{/each}
+		{#each live as segment}
+			{#if segment.kind === 'tool'}
+				<div class="tool" title="{segment.name}: {segment.input}">
+					{segment.name}: {segment.input}
 				</div>
-			</div>
+			{:else}
+				<div class="message assistant"><Markdown source={segment.text} /></div>
+			{/if}
+		{/each}
+		{#if running}
+			<p class="status muted"><span class="spinner"></span> Claude is working...</p>
+		{/if}
+		{#if notice}
+			<p class="error" role="alert">{notice}</p>
+		{/if}
+	</div>
 
-			<div class="log" bind:this={log}>
-				{#if messages.length === 0 && !running}
-					<p class="muted">Ask Claude anything about this article.</p>
-				{/if}
-				{#each messages as message (message.id)}
-					{#if message.role === 'user'}
-						<div class="message user">{message.content}</div>
-					{:else}
-						<div class="message {message.role}"><Markdown source={message.content} /></div>
-					{/if}
-				{/each}
-				{#each live as segment}
-					{#if segment.kind === 'tool'}
-						<div class="tool" title="{segment.name}: {segment.input}">
-							{segment.name}: {segment.input}
-						</div>
-					{:else}
-						<div class="message assistant"><Markdown source={segment.text} /></div>
-					{/if}
-				{/each}
-				{#if running}
-					<p class="status muted"><span class="spinner"></span> Claude is working...</p>
-				{/if}
-				{#if notice}
-					<p class="error" role="alert">{notice}</p>
-				{/if}
-			</div>
-
-			<form
-				class="compose"
-				onsubmit={(event) => {
-					event.preventDefault();
-					send();
-				}}
-			>
-				<textarea
-					class="field"
-					rows="3"
-					placeholder="Ask about this article"
-					aria-label="Message"
-					bind:value={draft}
-					{onkeydown}
-				></textarea>
-				<div class="compose-row">
-					<span class="hint muted">Ctrl+Enter or Cmd+Enter to send</span>
-					<Button.Root type="submit" class="btn primary" disabled={running || !draft.trim()}>
-						Send
-					</Button.Root>
-				</div>
-			</form>
-		</Dialog.Content>
-	</Dialog.Portal>
-</Dialog.Root>
+	<form
+		class="compose"
+		onsubmit={(event) => {
+			event.preventDefault();
+			send();
+		}}
+	>
+		<textarea
+			class="field"
+			rows="3"
+			placeholder="Ask about this article"
+			aria-label="Message"
+			bind:value={draft}
+			{onkeydown}
+		></textarea>
+		<div class="compose-row">
+			<span class="hint muted">Ctrl+Enter or Cmd+Enter to send</span>
+			<Button.Root type="submit" class="btn primary" disabled={running || !draft.trim()}>
+				Send
+			</Button.Root>
+		</div>
+	</form>
+</section>
 
 <style>
-	.head {
+	.chat {
 		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		padding: var(--space-2) var(--space-2) var(--space-2) var(--gutter);
-		border-bottom: 1px solid var(--border);
+		flex-direction: column;
+		min-height: 0;
+		background: var(--bg);
 	}
 
 	.workspace {
@@ -345,7 +333,8 @@
 	}
 
 	textarea {
-		max-height: 40dvh;
+		/* Relative to the screen, as the pane can be small on a phone. */
+		max-height: 25dvh;
 		resize: none;
 		field-sizing: content;
 		min-height: 3lh;
@@ -362,55 +351,14 @@
 		font-size: var(--text-xs);
 	}
 
-	/* Bits UI renders these elements (in a portal), so they are styled globally. */
-	:global {
-		.chat-sheet {
-			position: fixed;
-			z-index: 50;
-			inset: auto 0 0 0;
-			display: flex;
-			flex-direction: column;
-			height: 88dvh;
-			border-radius: var(--radius-3) var(--radius-3) 0 0;
-			background: var(--bg);
-			box-shadow: var(--shadow);
-			overflow: hidden;
-			transition: transform 250ms cubic-bezier(0.32, 0.72, 0, 1);
-		}
-
-		.chat-sheet[data-starting-style],
-		.chat-sheet[data-ending-style] {
-			transform: translateY(100%);
-		}
-
-		@media (min-width: 720px) {
-			.chat-sheet {
-				inset: 0 0 0 auto;
-				width: min(34rem, 100vw);
-				height: 100dvh;
-				border-radius: 0;
-				border-left: 1px solid var(--border);
-			}
-
-			.chat-sheet[data-starting-style],
-			.chat-sheet[data-ending-style] {
-				transform: translateX(100%);
-			}
-		}
-
-		.chat-title {
-			font-size: 1.0625rem;
-			font-weight: 650;
-		}
-
-		.chat-tooltip {
-			z-index: 60;
-			max-width: min(20rem, calc(100vw - 2 * var(--gutter)));
-			padding: var(--space-1) var(--space-2);
-			border-radius: var(--radius-1);
-			background: var(--text);
-			color: var(--bg);
-			font-size: var(--text-xs);
-		}
+	/* Bits UI renders the tooltip in a portal, so it is styled globally. */
+	:global(.chat-tooltip) {
+		z-index: 60;
+		max-width: min(20rem, calc(100vw - 2 * var(--gutter)));
+		padding: var(--space-1) var(--space-2);
+		border-radius: var(--radius-1);
+		background: var(--text);
+		color: var(--bg);
+		font-size: var(--text-xs);
 	}
 </style>
