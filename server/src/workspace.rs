@@ -14,12 +14,16 @@ pub enum Doc {
 }
 
 impl Doc {
-    fn file_name(self) -> &'static str {
+    fn name(self) -> &'static str {
         match self {
-            Self::Original => "original.md",
-            Self::Translation => "translation.md",
-            Self::Summary => "summary.md",
+            Self::Original => "original",
+            Self::Translation => "translation",
+            Self::Summary => "summary",
         }
+    }
+
+    fn file_name(self) -> String {
+        format!("{}.md", self.name())
     }
 }
 
@@ -34,6 +38,11 @@ impl Workspace {
 
     pub fn dir(&self, id: i64) -> PathBuf {
         self.root.join(id.to_string())
+    }
+
+    /// Where yomiyasu polishes a document and keeps its check records.
+    pub fn yomiyasu_dir(&self, id: i64, doc: Doc) -> PathBuf {
+        self.dir(id).join("yomiyasu").join(doc.name())
     }
 
     pub fn read(&self, id: i64, doc: Doc) -> anyhow::Result<Option<String>> {

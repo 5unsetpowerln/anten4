@@ -55,7 +55,7 @@ async fn reply(app: &App, article: &Article, message: &str, job: &JobGuard) -> a
         args.extend(["--model".into(), model.clone()]);
     }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let outcome = claude::run(&app.config.claude, &app.workspace.dir(article.id), &args, message, |event| {
+    let outcome = claude::run(&app.config.claude, &app.workspace.dir(article.id), &args, &[], message, |event| {
         job.emit(event.into())
     })
     .await?;

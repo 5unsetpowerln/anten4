@@ -28,6 +28,9 @@ generation_model = "sonnet"
 max_concurrent_generations = 2
 # A claude run is killed after this long.
 timeout_minutes = 30
+# The yomiyasu skill that polishes every translation and summary (the directory
+# holding its SKILL.md). The marketplace clone keeps this path across updates.
+yomiyasu_skill_dir = "/home/me/.claude/plugins/marketplaces/yomiyasu/skills/yomiyasu"
 
 [[feeds]]
 name = "Hacker News"

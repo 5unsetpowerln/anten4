@@ -168,6 +168,7 @@ fn sse_event(event: JobEvent) -> Event {
     let (name, data) = match event {
         JobEvent::Text(text) => ("text", json!({ "text": text })),
         JobEvent::Tool { name, input } => ("tool", json!({ "name": name, "input": input })),
+        JobEvent::Stage(stage) => ("stage", json!({ "stage": stage })),
         JobEvent::Done => ("done", json!({})),
         JobEvent::Error(message) => ("error", json!({ "message": message })),
     };

@@ -8,6 +8,9 @@ Markers in the prompt change its behavior:
   FAIL  report an error result
   SLOW  pause before each text chunk
   TOOL  write a short message and call the Bash tool before answering
+  UNVERIFIED  (in a translation prompt) leave the polished text without a yomiyasu record
+A prompt that mentions yomiyasu is a polishing run: it writes final.md from
+draft.md with " (polished)" appended, plus the record the fake yomiyasu verifies.
 """
 import json
 import os
@@ -45,6 +48,19 @@ def text_delta(text):
 
 emit({"type": "system", "subtype": "init", "tools": []})
 
+if "yomiyasu" in prompt:
+    time.sleep(0.5)
+    final = open("draft.md").read() + " (polished)"
+    with open("final.md", "w") as out:
+        out.write(final)
+    if "UNVERIFIED" not in final:
+        state = os.environ["YOMIYASU_STATE_DIR"]
+        os.makedirs(state, exist_ok=True)
+        with open(os.path.join(state, "fake-record"), "w") as out:
+            out.write(final)
+    emit({"type": "result", "subtype": "success", "is_error": False, "result": "done"})
+    sys.exit(0)
+
 if "FAIL" in prompt:
     emit({"type": "result", "subtype": "success", "is_error": True, "result": "fake failure"})
     sys.exit(1)
@@ -68,7 +84,7 @@ if "TOOL" in prompt:
     })
 
 if "Translate" in prompt:
-    answer = "fake translation"
+    answer = "fake translation" + (" UNVERIFIED" if "UNVERIFIED" in prompt else "")
 elif "Summarize" in prompt:
     answer = "fake summary"
 else:

@@ -30,6 +30,7 @@ pub async fn run(
     config: &ClaudeConfig,
     cwd: &Path,
     args: &[&str],
+    env: &[(&str, &str)],
     prompt: &str,
     mut on_event: impl FnMut(ClaudeEvent),
 ) -> anyhow::Result<Outcome> {
@@ -39,6 +40,7 @@ pub async fn run(
         .args(args)
         // Without an API key the CLI uses the logged-in subscription, never the paid API.
         .env_remove("ANTHROPIC_API_KEY")
+        .envs(env.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

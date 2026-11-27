@@ -21,6 +21,8 @@ pub enum JobKind {
 pub enum JobEvent {
     Text(String),
     Tool { name: String, input: String },
+    /// The job moved to a later stage, e.g. polishing the draft it streamed.
+    Stage(String),
     Done,
     Error(String),
 }

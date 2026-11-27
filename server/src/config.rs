@@ -24,6 +24,8 @@ pub struct ClaudeConfig {
     pub chat_model: Option<String>,
     pub max_concurrent_generations: usize,
     pub timeout_minutes: u64,
+    /// The yomiyasu skill (the directory holding its SKILL.md) that polishes every translation and summary.
+    pub yomiyasu_skill_dir: PathBuf,
 }
 
 #[derive(Debug, Clone, Deserialize)]

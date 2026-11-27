@@ -112,9 +112,10 @@ async fn streams_a_generation_and_then_serves_the_result() {
     let events = read_sse(&format!("{base}/api/articles/{id}/stream/translation")).await;
     assert_eq!(events.last().unwrap().0, "done");
     assert_eq!(sse_text(&events), "fake translation");
+    assert!(events.contains(&("stage".to_owned(), json!({ "stage": "polishing" }))), "{events:?}");
 
     let detail: Value = reqwest::get(format!("{base}/api/articles/{id}")).await.unwrap().json().await.unwrap();
-    assert_eq!(detail["translation"], "fake translation");
+    assert_eq!(detail["translation"], "fake translation (polished)");
     assert_eq!(detail["running"]["translation"], false);
 
     let again = client.post(format!("{base}/api/articles/{id}/generate/translation")).send().await.unwrap();

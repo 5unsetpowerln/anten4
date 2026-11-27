@@ -9,6 +9,7 @@ pub mod extract;
 pub mod generate;
 pub mod jobs;
 pub mod workspace;
+pub mod yomiyasu;
 
 use std::sync::Arc;
 use std::time::Duration;

@@ -37,6 +37,7 @@ pub fn config(data_dir: &Path, feeds: Vec<String>, claude_bin: PathBuf) -> Confi
             chat_model: None,
             max_concurrent_generations: 2,
             timeout_minutes: 5,
+            yomiyasu_skill_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-yomiyasu"),
         },
         feeds: feeds.into_iter().enumerate().map(|(i, url)| Feed { name: format!("feed{i}"), url }).collect(),
     }
@@ -125,7 +126,11 @@ pub fn seed_article(app: &App, url: &str, original: &str) -> i64 {
 
 /// Invocations of the fake claude made in the article's directory.
 pub fn fake_claude_log(app: &App, id: i64) -> Vec<serde_json::Value> {
-    match std::fs::read_to_string(app.workspace.dir(id).join(".fake-claude-log.jsonl")) {
+    fake_claude_log_in(&app.workspace.dir(id))
+}
+
+pub fn fake_claude_log_in(dir: &Path) -> Vec<serde_json::Value> {
+    match std::fs::read_to_string(dir.join(".fake-claude-log.jsonl")) {
         Ok(text) => text.lines().map(|line| serde_json::from_str(line).unwrap()).collect(),
         Err(_) => Vec::new(),
     }
