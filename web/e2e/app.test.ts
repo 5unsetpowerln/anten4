@@ -168,31 +168,87 @@ test('lists collected articles and reads one as original, translation and summar
 test('chats with Claude in one session per article', async ({ page }) => {
 	await page.goto('/');
 	await page.getByRole('link', { name: 'Chat about clocks' }).click();
-	await page.getByRole('button', { name: 'Chat' }).click();
-	const dialog = page.getByRole('dialog');
-	await expect(dialog.getByText(/&& claude$/)).toBeVisible();
+	const chat = page.getByRole('region', { name: 'Chat' });
+	await expect(chat.getByText(/&& claude$/)).toBeVisible();
 
 	// Plain Enter must not send: it also confirms Japanese IME conversion.
-	const box = dialog.getByRole('textbox', { name: 'Message' });
+	const box = chat.getByRole('textbox', { name: 'Message' });
 	await box.fill('first question');
 	await box.press('Enter');
 	await expect(box).toHaveValue('first question\n');
-	await expect(dialog.getByText('Ask Claude anything about this article.')).toBeVisible();
+	await expect(chat.getByText('Ask Claude anything about this article.')).toBeVisible();
 
 	await box.press('Control+Enter');
-	await expect(dialog.getByText('new reply to: first question')).toBeVisible();
+	await expect(chat.getByText('new reply to: first question')).toBeVisible();
 	await expect(box).toHaveValue('');
-	await expect(dialog.getByText(/&& claude --resume [0-9a-f-]{36}$/)).toBeVisible();
+	await expect(chat.getByText(/&& claude --resume [0-9a-f-]{36}$/)).toBeVisible();
 
 	await box.fill('TOOL SLOW second question');
-	await dialog.getByRole('button', { name: 'Send' }).click();
-	await expect(dialog.getByText('Bash: echo hi')).toBeVisible();
-	await expect(dialog.getByText('resumed reply to: TOOL SLOW second question')).toBeVisible();
+	await chat.getByRole('button', { name: 'Send' }).click();
+	await expect(chat.getByText('Bash: echo hi')).toBeVisible();
+	await expect(chat.getByText('resumed reply to: TOOL SLOW second question')).toBeVisible();
 
 	await page.reload();
-	await page.getByRole('button', { name: 'Chat' }).click();
-	await expect(page.getByRole('dialog').getByText('first question', { exact: true })).toBeVisible();
-	await expect(page.getByRole('dialog').getByText('resumed reply to: TOOL SLOW second question')).toBeVisible();
+	await expect(chat.getByText('first question', { exact: true })).toBeVisible();
+	await expect(chat.getByText('resumed reply to: TOOL SLOW second question')).toBeVisible();
+});
+
+test('keeps the chat beside the article while reading, and resizes it', async ({ page }) => {
+	// Low enough for the article to scroll inside its pane.
+	await page.setViewportSize({ width: 1280, height: 500 });
+	await page.goto('/');
+	await page.getByRole('link', { name: 'Lighthouse automation' }).click();
+	const reading = page.locator('.reading');
+	const chat = page.getByRole('region', { name: 'Chat' });
+	const message = chat.getByRole('textbox', { name: 'Message' });
+	await expect(message).toBeInViewport();
+	const width = async (locator: Locator) => (await locator.boundingBox())!.width;
+
+	// The chat is on the right and takes 40% of the width at first.
+	const readingBox = (await reading.boundingBox())!;
+	const chatBox = (await chat.boundingBox())!;
+	expect(chatBox.x).toBeGreaterThanOrEqual(readingBox.x + readingBox.width);
+	expect(Math.abs(chatBox.width - 1280 * 0.4)).toBeLessThan(2);
+
+	// Only the article's pane scrolls, so reading to its end and switching tabs leave the chat in view.
+	await reading.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+	await expect.poll(() => reading.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+	expect(await page.evaluate(() => window.scrollY)).toBe(0);
+	await expect(message).toBeInViewport();
+	await page.getByRole('tab', { name: 'Japanese' }).click();
+	await expect(page.getByRole('tabpanel')).toContainText('fake translation (polished)');
+	await expect(message).toBeInViewport();
+
+	// Dragging the separator 200 px to the left widens the chat by as much.
+	const separator = page.getByRole('separator', { name: 'Resize chat' });
+	await expect(separator).toHaveAttribute('aria-valuenow', '40');
+	const drag = async (toX: number) => {
+		const handle = (await separator.boundingBox())!;
+		const y = handle.y + handle.height / 2;
+		await page.mouse.move(handle.x + handle.width / 2, y);
+		await page.mouse.down();
+		await page.mouse.move(toX, y, { steps: 5 });
+		await page.mouse.up();
+	};
+	const before = await width(chat);
+	await drag((await separator.boundingBox())!.x - 200);
+	const widened = await width(chat);
+	expect(Math.abs(widened - before - 200)).toBeLessThan(2);
+	await expect(separator).toHaveAttribute('aria-valuenow', String(Math.round((widened / 1280) * 100)));
+
+	// The width is kept for the next page.
+	await page.reload();
+	await expect(message).toBeVisible();
+	expect(Math.abs((await width(chat)) - widened)).toBeLessThan(1);
+
+	// The arrow keys move the separator by 5% of the width.
+	await separator.focus();
+	await page.keyboard.press('ArrowLeft');
+	expect(Math.abs((await width(chat)) - widened - 1280 * 0.05)).toBeLessThan(2);
+
+	// The chat does not get narrower than 18rem.
+	await drag(1279);
+	expect(await width(chat)).toBe(18 * 16);
 });
 
 test('adds an article by URL', async ({ page }) => {
