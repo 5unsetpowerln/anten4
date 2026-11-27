@@ -28,6 +28,26 @@ async fn collects_feeds_into_one_deduplicated_list() {
 }
 
 #[tokio::test]
+async fn records_every_feed_an_article_was_found_in() {
+    let base = common::mock_site().await;
+    let dir = common::scratch_dir();
+    let app = common::app(dir.path(), vec![format!("{base}/rss.xml"), format!("{base}/atom.xml")], "claude".into());
+
+    collect_once(&app).await;
+    collect_once(&app).await;
+
+    let id = |name: &str| app.db.find_by_url(&format!("{base}/articles/{name}")).unwrap().unwrap();
+    let sources = app.db.sources(&[id("a1"), id("a2"), id("missing")]).unwrap();
+    assert_eq!(sources[&id("a1")], ["feed0", "feed1"], "in the order found, without repeats");
+    assert_eq!(sources[&id("a2")], ["feed0"]);
+    assert_eq!(sources[&id("missing")], ["feed1"]);
+
+    // Adding a collected article by URL also records the manual source.
+    assert_eq!(add_url(&app, &format!("{base}/articles/a2")).await.unwrap(), (id("a2"), false));
+    assert_eq!(app.db.sources(&[id("a2")]).unwrap()[&id("a2")], ["feed0", "Manual"]);
+}
+
+#[tokio::test]
 async fn extracts_article_body_as_markdown() {
     let base = common::mock_site().await;
     let dir = common::scratch_dir();
@@ -75,6 +95,7 @@ async fn adds_an_article_by_url_once() {
     let article = app.db.get_article(id).unwrap().unwrap();
     assert_eq!(article.extract_state, ExtractState::Ready);
     assert!(article.title.contains("Story a3"), "title comes from the page: {}", article.title);
+    assert_eq!(app.db.sources(&[id]).unwrap()[&id], ["Manual"]);
 
     assert_eq!(add_url(&app, &url).await.unwrap(), (id, false));
 }

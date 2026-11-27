@@ -48,6 +48,13 @@ async fn lists_articles_page_by_page_and_shows_details() {
     assert_eq!(first.len(), 2);
     assert_eq!(first[1]["title"], "Article One");
     assert_eq!(first[1]["domain"], "127.0.0.1");
+    assert_eq!(
+        first[1]["sources"],
+        json!([
+            { "name": "feed0", "color": common::FEED_COLORS[0] },
+            { "name": "feed1", "color": common::FEED_COLORS[1] }
+        ])
+    );
     assert_eq!(page["next_before"], first[1]["id"]);
 
     let rest: Value = reqwest::get(format!("{base}/api/articles?limit=2&before={}", page["next_before"]))
@@ -62,6 +69,7 @@ async fn lists_articles_page_by_page_and_shows_details() {
     let id = first[1]["id"].as_i64().unwrap();
     let detail: Value = reqwest::get(format!("{base}/api/articles/{id}")).await.unwrap().json().await.unwrap();
     assert_eq!(detail["url"], format!("{site}/articles/a1"));
+    assert_eq!(detail["sources"], first[1]["sources"]);
     assert_eq!(detail["extract"], json!({ "state": "ready", "error": null }));
     assert!(detail["original"].as_str().unwrap().contains(common::ARTICLE_SENTENCE));
     assert_eq!(detail["translation"], Value::Null);
@@ -94,6 +102,9 @@ async fn adds_articles_by_url() {
     let existing = post(format!("{site}/articles/new#again")).await.unwrap();
     assert_eq!(existing.status(), StatusCode::OK);
     assert_eq!(existing.json::<Value>().await.unwrap()["id"], id);
+
+    let list: Value = reqwest::get(format!("{base}/api/articles")).await.unwrap().json().await.unwrap();
+    assert_eq!(list["articles"][0]["sources"], json!([{ "name": "Manual", "color": null }]));
 }
 
 #[tokio::test]
