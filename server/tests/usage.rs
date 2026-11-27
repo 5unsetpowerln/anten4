@@ -109,3 +109,45 @@ async fn streams_the_usage_again_after_each_run() {
     }
     assert_eq!(latest["total"], total("new reply to: hello"));
 }
+
+#[tokio::test]
+async fn counts_the_tokens_of_each_article_separately() {
+    let dir = common::scratch_dir();
+    let app = common::app(dir.path(), vec![], common::fake_claude());
+    let translated = common::seed_article(&app, "https://example.com/a", "Body.");
+    let chatted = common::seed_article(&app, "https://example.com/b", "Body.");
+    let untouched = common::seed_article(&app, "https://example.com/c", "Body.");
+    let base = format!("http://{}", common::serve(anten4::api::router(app.clone())).await);
+
+    start(&app, translated, Generation::Translation).unwrap();
+    wait_for(&app, translated, JobKind::Translation).await;
+    send(&app, chatted, "hello").unwrap();
+    wait_for(&app, chatted, JobKind::Chat).await;
+
+    let usage = async |id: i64| -> Value {
+        let detail: Value = reqwest::get(format!("{base}/api/articles/{id}")).await.unwrap().json().await.unwrap();
+        detail["usage"].clone()
+    };
+    let kinds = |usage: &Value| -> Vec<(String, Value)> {
+        usage["by_kind"].as_array().unwrap().iter().map(|k| (k["name"].as_str().unwrap().to_owned(), k["tokens"].clone())).collect()
+    };
+
+    let first = usage(translated).await;
+    assert_eq!(first["total"], total("fake translation") + total("done"));
+    let mut first_kinds = kinds(&first);
+    first_kinds.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        first_kinds,
+        [("polish".to_owned(), fake_tokens("done")), ("translation".to_owned(), fake_tokens("fake translation"))]
+    );
+
+    let second = usage(chatted).await;
+    assert_eq!(second["total"], total("new reply to: hello"));
+    assert_eq!(kinds(&second), [("chat".to_owned(), fake_tokens("new reply to: hello"))]);
+
+    let third = usage(untouched).await;
+    assert_eq!((&third["total"], &third["by_kind"]), (&json!(0), &json!([])));
+
+    let all: Value = reqwest::get(format!("{base}/api/usage")).await.unwrap().json().await.unwrap();
+    assert_eq!(all["total"], total("fake translation") + total("done") + total("new reply to: hello"));
+}
