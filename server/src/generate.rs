@@ -10,6 +10,7 @@ use crate::App;
 use crate::claude;
 use crate::error::AppError;
 use crate::jobs::{JobEvent, JobGuard, JobKind};
+use crate::usage::{Meter, RunKind};
 use crate::workspace::Doc;
 use crate::yomiyasu;
 
@@ -25,6 +26,13 @@ impl Generation {
         match self {
             Self::Translation => Doc::Translation,
             Self::Summary => Doc::Summary,
+        }
+    }
+
+    fn run_kind(self) -> RunKind {
+        match self {
+            Self::Translation => RunKind::Translation,
+            Self::Summary => RunKind::Summary,
         }
     }
 
@@ -86,10 +94,13 @@ async fn generate(app: &App, id: i64, generation: Generation, original: &str, jo
     let prompt = format!("{}\n\n<article>\n{original}\n</article>\n", generation.instruction());
     let config = &app.config.claude;
     let args = ["--safe-mode", "--tools", "", "--no-session-persistence", "--model", &config.generation_model];
-    let draft = claude::run(config, &app.workspace.dir(id), &args, &[], &prompt, |event| job.emit(event.into())).await?;
+    let meter = Meter { db: &app.db, usage: &app.usage, kind: generation.run_kind(), article_id: id };
+    let draft =
+        claude::run(config, &app.workspace.dir(id), &args, &[], &prompt, &meter, |event| job.emit(event.into())).await?;
 
     job.emit(JobEvent::Stage("polishing".into()));
     let dir = app.workspace.yomiyasu_dir(id, generation.doc());
-    let polished = yomiyasu::polish(config, &dir, &draft.result, generation.description()).await?;
+    let meter = Meter { kind: RunKind::Polish, ..meter };
+    let polished = yomiyasu::polish(config, &dir, &draft.result, generation.description(), &meter).await?;
     app.workspace.write(id, generation.doc(), &polished)
 }

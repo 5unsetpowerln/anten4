@@ -12,6 +12,7 @@ use tokio::process::Command;
 
 use crate::claude;
 use crate::config::ClaudeConfig;
+use crate::usage::Meter;
 
 const DRAFT: &str = "draft.md";
 const FINAL: &str = "final.md";
@@ -24,7 +25,13 @@ fn state_dir(dir: &Path) -> String {
 }
 
 /// Polishes `draft` in `dir`, which is recreated and keeps yomiyasu's check records afterwards.
-pub async fn polish(config: &ClaudeConfig, dir: &Path, draft: &str, description: &str) -> anyhow::Result<String> {
+pub async fn polish(
+    config: &ClaudeConfig,
+    dir: &Path,
+    draft: &str,
+    description: &str,
+    meter: &Meter<'_>,
+) -> anyhow::Result<String> {
     if dir.exists() {
         std::fs::remove_dir_all(dir).with_context(|| format!("removing {}", dir.display()))?;
     }
@@ -67,7 +74,7 @@ pub async fn polish(config: &ClaudeConfig, dir: &Path, draft: &str, description:
          When {FINAL} is verified, reply with the single word: done\n"
     );
     // Claude's own messages here are about the procedure, not part of the text, so they are not streamed.
-    claude::run(config, dir, &args, &[(STATE_DIR_VARIABLE, &state_dir(dir))], &prompt, |_| {}).await?;
+    claude::run(config, dir, &args, &[(STATE_DIR_VARIABLE, &state_dir(dir))], &prompt, meter, |_| {}).await?;
     verify(config, dir).await?;
     std::fs::read_to_string(dir.join(FINAL)).with_context(|| format!("reading {FINAL}"))
 }

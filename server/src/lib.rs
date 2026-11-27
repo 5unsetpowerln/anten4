@@ -8,6 +8,7 @@ pub mod error;
 pub mod extract;
 pub mod generate;
 pub mod jobs;
+pub mod usage;
 pub mod workspace;
 pub mod yomiyasu;
 
@@ -20,6 +21,7 @@ use tokio::sync::Semaphore;
 use config::Config;
 use db::Db;
 use jobs::Jobs;
+use usage::Usage;
 use workspace::Workspace;
 
 const MAX_CONCURRENT_EXTRACTIONS: usize = 4;
@@ -32,6 +34,7 @@ pub struct App {
     pub extract_slots: Semaphore,
     pub generation_slots: Semaphore,
     pub jobs: Jobs,
+    pub usage: Usage,
 }
 
 impl App {
@@ -53,6 +56,7 @@ impl App {
             extract_slots: Semaphore::new(MAX_CONCURRENT_EXTRACTIONS),
             generation_slots,
             jobs: Jobs::default(),
+            usage: Usage::default(),
         }))
     }
 }

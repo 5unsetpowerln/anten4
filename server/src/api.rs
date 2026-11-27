@@ -23,7 +23,7 @@ use crate::extract::normalize_url;
 use crate::generate::Generation;
 use crate::jobs::{JobEvent, JobKind, Subscription};
 use crate::workspace::Doc;
-use crate::{chat, collect, generate};
+use crate::{chat, collect, generate, usage};
 
 /// The API under `/api`; every other path serves the single-page client.
 pub fn router(app: Arc<App>) -> Router {
@@ -35,6 +35,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/articles/{id}/generate/{kind}", post(start_generation))
         .route("/api/articles/{id}/stream/{kind}", get(stream_job))
         .route("/api/articles/{id}/chat", get(chat_history).post(send_chat))
+        .route("/api/usage", get(usage_summary))
+        .route("/api/usage/stream", get(stream_usage))
         .route("/api/{*rest}", any(|| async { AppError::NotFound }))
         .fallback_service(client)
         .with_state(app)
@@ -228,6 +230,23 @@ fn sse_event(event: JobEvent) -> Event {
         JobEvent::Error(message) => ("error", json!({ "message": message })),
     };
     Event::default().event(name).data(data.to_string())
+}
+
+async fn usage_summary(State(app): State<Arc<App>>) -> Result<Json<usage::Summary>, AppError> {
+    Ok(Json(usage::summary(&app.db)?))
+}
+
+/// Sends the usage summary on connect and again whenever a claude run is recorded.
+async fn stream_usage(State(app): State<Arc<App>>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let changes = BroadcastStream::new(app.usage.subscribe()).map(|_| ());
+    let summaries = stream::once(async {}).chain(changes).map(move |()| {
+        let event = match usage::summary(&app.db) {
+            Ok(summary) => Event::default().event("usage").data(json!(summary).to_string()),
+            Err(e) => Event::default().event("error").data(json!({ "message": format!("{e:#}") }).to_string()),
+        };
+        Ok(event)
+    });
+    Sse::new(summaries).keep_alive(KeepAlive::default())
 }
 
 #[derive(Serialize)]

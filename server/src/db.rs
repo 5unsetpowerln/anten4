@@ -7,6 +7,8 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use serde::Serialize;
 
+use crate::usage::{PlanWindow, Tokens};
+
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS articles (
     id INTEGER PRIMARY KEY,
@@ -28,6 +30,24 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS chat_messages_article ON chat_messages(article_id, id);
+CREATE TABLE IF NOT EXISTS claude_usage (
+    id INTEGER PRIMARY KEY,
+    at TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    article_id INTEGER NOT NULL,
+    model TEXT NOT NULL,
+    input_tokens INTEGER NOT NULL,
+    output_tokens INTEGER NOT NULL,
+    cache_creation_tokens INTEGER NOT NULL,
+    cache_read_tokens INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS plan_windows (
+    name TEXT PRIMARY KEY,
+    utilization REAL NOT NULL,
+    resets_at TEXT NOT NULL,
+    status TEXT NOT NULL,
+    observed_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS article_sources (
     article_id INTEGER NOT NULL REFERENCES articles(id),
     source TEXT NOT NULL,
@@ -217,6 +237,86 @@ impl Db {
     pub fn set_ad(&self, article_id: i64, ad: bool) -> anyhow::Result<()> {
         self.conn().execute("UPDATE articles SET ad = ?2 WHERE id = ?1", params![article_id, ad])?;
         Ok(())
+    }
+
+    pub fn add_usage(
+        &self,
+        kind: &str,
+        article_id: i64,
+        model: &str,
+        tokens: &Tokens,
+        at: DateTime<Utc>,
+    ) -> anyhow::Result<()> {
+        self.conn().execute(
+            "INSERT INTO claude_usage (at, kind, article_id, model, input_tokens, output_tokens, \
+             cache_creation_tokens, cache_read_tokens) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                timestamp(at),
+                kind,
+                article_id,
+                model,
+                tokens.input,
+                tokens.output,
+                tokens.cache_creation,
+                tokens.cache_read
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Token totals grouped by `column` (`kind` or `model`), largest total first.
+    pub fn usage_by(&self, column: &str) -> anyhow::Result<Vec<(String, Tokens)>> {
+        anyhow::ensure!(matches!(column, "kind" | "model"), "cannot group usage by {column}");
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {column}, SUM(input_tokens), SUM(output_tokens), SUM(cache_creation_tokens), \
+             SUM(cache_read_tokens) FROM claude_usage GROUP BY {column} \
+             ORDER BY SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens) DESC, {column}"
+        ))?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get(0)?,
+                Tokens { input: row.get(1)?, output: row.get(2)?, cache_creation: row.get(3)?, cache_read: row.get(4)? },
+            ))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn first_usage_at(&self) -> anyhow::Result<Option<DateTime<Utc>>> {
+        let first: Option<String> = self.conn().query_row("SELECT MIN(at) FROM claude_usage", [], |row| row.get(0))?;
+        Ok(first.map(|t| parse_timestamp(&t)).transpose()?)
+    }
+
+    /// Keeps only the latest report of each plan window.
+    pub fn set_plan_window(&self, window: &PlanWindow) -> anyhow::Result<()> {
+        self.conn().execute(
+            "INSERT INTO plan_windows (name, utilization, resets_at, status, observed_at) VALUES (?1, ?2, ?3, ?4, ?5) \
+             ON CONFLICT(name) DO UPDATE SET utilization = ?2, resets_at = ?3, status = ?4, observed_at = ?5",
+            params![
+                window.name,
+                window.utilization,
+                timestamp(window.resets_at),
+                window.status,
+                timestamp(window.observed_at)
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn plan_windows(&self) -> anyhow::Result<Vec<PlanWindow>> {
+        let conn = self.conn();
+        let mut stmt =
+            conn.prepare("SELECT name, utilization, resets_at, status, observed_at FROM plan_windows ORDER BY name")?;
+        let rows = stmt.query_map([], |row| {
+            Ok(PlanWindow {
+                name: row.get(0)?,
+                utilization: row.get(1)?,
+                resets_at: parse_timestamp(&row.get::<_, String>(2)?)?,
+                status: row.get(3)?,
+                observed_at: parse_timestamp(&row.get::<_, String>(4)?)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Records that the article was found in `source` (a feed name, or the manual source).

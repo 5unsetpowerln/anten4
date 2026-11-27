@@ -12,6 +12,7 @@ use crate::claude;
 use crate::db::{Article, Role};
 use crate::error::AppError;
 use crate::jobs::{JobEvent, JobGuard, JobKind};
+use crate::usage::{Meter, RunKind};
 use crate::workspace;
 
 /// Saves the user's message and starts Claude's reply in the background.
@@ -55,7 +56,8 @@ async fn reply(app: &App, article: &Article, message: &str, job: &JobGuard) -> a
         args.extend(["--model".into(), model.clone()]);
     }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let outcome = claude::run(&app.config.claude, &app.workspace.dir(article.id), &args, &[], message, |event| {
+    let meter = Meter { db: &app.db, usage: &app.usage, kind: RunKind::Chat, article_id: article.id };
+    let outcome = claude::run(&app.config.claude, &app.workspace.dir(article.id), &args, &[], message, &meter, |event| {
         job.emit(event.into())
     })
     .await?;

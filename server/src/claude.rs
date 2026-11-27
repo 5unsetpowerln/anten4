@@ -10,6 +10,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
 use crate::config::ClaudeConfig;
+use crate::usage::{Meter, PlanWindow, Tokens};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClaudeEvent {
@@ -32,6 +33,7 @@ pub async fn run(
     args: &[&str],
     env: &[(&str, &str)],
     prompt: &str,
+    meter: &Meter<'_>,
     mut on_event: impl FnMut(ClaudeEvent),
 ) -> anyhow::Result<Outcome> {
     let mut child = Command::new(&config.bin)
@@ -84,7 +86,10 @@ pub async fn run(
                         }
                     }
                 }
+                Some("rate_limit_event") => meter.plan_observed(&plan_windows(&event["rate_limit_info"])),
                 Some("result") => {
+                    // A failed run reports what it used too.
+                    meter.run_finished(&model_usage(&event["modelUsage"]));
                     let text = event["result"].as_str().unwrap_or_default().to_owned();
                     result = Some(if event["is_error"].as_bool() == Some(true) {
                         Err(if text.is_empty() { event["subtype"].to_string() } else { text })
@@ -109,6 +114,44 @@ pub async fn run(
         Some(Err(message)) => bail!("claude reported an error: {message}"),
         None => bail!("claude exited ({status}) without a result: {}", stderr.trim()),
     }
+}
+
+/// Tokens per model from a result's `modelUsage`.
+fn model_usage(model_usage: &Value) -> Vec<(String, Tokens)> {
+    let count = |usage: &Value, key: &str| usage[key].as_i64().unwrap_or(0);
+    model_usage
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(model, usage)| {
+            let tokens = Tokens {
+                input: count(usage, "inputTokens"),
+                output: count(usage, "outputTokens"),
+                cache_creation: count(usage, "cacheCreationInputTokens"),
+                cache_read: count(usage, "cacheReadInputTokens"),
+            };
+            (model.clone(), tokens)
+        })
+        .collect()
+}
+
+/// The plan's usage windows from a `rate_limit_event`'s `rate_limit_info`; windows it cannot read are skipped.
+fn plan_windows(info: &Value) -> Vec<PlanWindow> {
+    let observed_at = chrono::Utc::now();
+    info["unifiedWindows"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, window)| {
+            Some(PlanWindow {
+                name: name.clone(),
+                utilization: window["utilization"].as_f64()?,
+                resets_at: chrono::DateTime::from_timestamp(window["resetsAt"].as_i64()?, 0)?,
+                status: window["status"].as_str()?.to_owned(),
+                observed_at,
+            })
+        })
+        .collect()
 }
 
 fn handle_stream_event(event: &Value, streamed: &mut String, on_event: &mut impl FnMut(ClaudeEvent)) {
