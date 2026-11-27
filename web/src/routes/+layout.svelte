@@ -2,11 +2,16 @@
 	import '../app.css';
 	import { beforeNavigate } from '$app/navigation';
 	import { updated } from '$app/state';
+	import { onMount } from 'svelte';
 	import favicon from '#lib/assets/favicon.svg';
 	import AddLink from '#lib/AddLink.svelte';
+	import { compactNumber, percent, windowLabel } from '#lib/format.ts';
+	import { followUsage, usage } from '#lib/usage.svelte.ts';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
+
+	onMount(followUsage);
 
 	// The app switches pages without reloading, so an open tab keeps running the client it loaded.
 	// Once SvelteKit sees that a new one was deployed, load the next page from the server instead.
@@ -22,6 +27,16 @@
 <header>
 	<div class="bar">
 		<a class="brand" href="/">anten4</a>
+		<a class="usage" href="/usage" aria-label="Usage">
+			{#if usage.summary}
+				<span>{compactNumber(usage.summary.total)} tokens</span>
+				{#each usage.summary.plan as window (window.name)}
+					<span>{windowLabel(window.name)} {percent(window.utilization)}</span>
+				{/each}
+			{:else}
+				<span>Usage</span>
+			{/if}
+		</a>
 		<AddLink />
 	</div>
 </header>
@@ -49,6 +64,23 @@
 		justify-content: space-between;
 		gap: var(--space-4);
 		min-height: 56px;
+	}
+
+	.usage {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		gap: 0 var(--space-2);
+		min-width: 0;
+		margin-left: auto;
+		color: var(--muted);
+		font-size: var(--text-xs);
+		font-variant-numeric: tabular-nums;
+		text-decoration: none;
+	}
+
+	.usage:hover {
+		color: var(--text);
 	}
 
 	.brand {

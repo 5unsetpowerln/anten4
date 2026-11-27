@@ -47,6 +47,26 @@ export type ChatHistory = {
 	running: boolean;
 };
 
+export type Tokens = { input: number; output: number; cache_creation: number; cache_read: number };
+export type UsageBreakdown = { name: string; tokens: Tokens; total: number };
+/** One window of the plan's limits as last reported by Claude Code; account-wide. */
+export type PlanWindow = {
+	name: string;
+	/** From 0 to 1. */
+	utilization: number;
+	resets_at: string;
+	status: string;
+	observed_at: string;
+};
+export type UsageSummary = {
+	tokens: Tokens;
+	total: number;
+	by_kind: UsageBreakdown[];
+	by_model: UsageBreakdown[];
+	counting_since: string | null;
+	plan: PlanWindow[];
+};
+
 export function errorMessage(e: unknown): string {
 	return e instanceof Error ? e.message : String(e);
 }

@@ -11,6 +11,29 @@ export function relativeTime(iso: string, now: number = Date.now()): string {
 	return `${Math.floor(days / 365)}y ago`;
 }
 
+/** 950 -> "950", 1234 -> "1.2K", 1234567 -> "1.2M", 2500000000 -> "2.5B". */
+export function compactNumber(n: number): string {
+	for (const [size, unit] of [
+		[1e9, 'B'],
+		[1e6, 'M'],
+		[1e3, 'K']
+	] as const) {
+		if (n >= size) return `${(n / size).toFixed(1).replace(/\.0$/, '')}${unit}`;
+	}
+	return String(n);
+}
+
+/** Short names of the plan's windows as Claude Code reports them, e.g. "seven_day" -> "7d". */
+export function windowLabel(name: string): string {
+	const known: Record<string, string> = { five_hour: '5h', seven_day: '7d' };
+	return known[name] ?? name.replaceAll('_', ' ');
+}
+
+/** 0.104 -> "10%". */
+export function percent(fraction: number): string {
+	return `${Math.round(fraction * 100)}%`;
+}
+
 function shellQuote(word: string): string {
 	return /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
 }
