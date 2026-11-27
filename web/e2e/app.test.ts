@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { addWeeks, formatWeek, weekLabel, weekStart } from '../src/lib/week.ts';
 
 function row(page: Page, title: string): Locator {
 	return page.getByRole('listitem').filter({ has: page.getByRole('link', { name: title, exact: true }) });
@@ -7,6 +8,31 @@ function row(page: Page, title: string): Locator {
 function dotColor(mark: Locator): Promise<string> {
 	return mark.evaluate((el) => getComputedStyle(el, '::before').backgroundColor);
 }
+
+test('pages the list by week', async ({ page }) => {
+	const thisWeek = weekStart(new Date());
+	const lastWeek = addWeeks(thisWeek, -1);
+	const heading = page.getByRole('heading', { level: 1 });
+
+	// Everything was collected just now, so this week is both the oldest and the newest.
+	await page.goto('/');
+	await expect(heading).toHaveText(weekLabel(thisWeek));
+	await expect(page.getByRole('link', { name: 'Lighthouse automation' })).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Previous week' })).toHaveAttribute('aria-disabled', 'true');
+	await expect(page.getByRole('link', { name: 'Next week' })).toHaveAttribute('aria-disabled', 'true');
+	await expect(page.getByRole('link', { name: 'This week' })).toHaveCount(0);
+
+	await page.goto(`/?week=${formatWeek(lastWeek)}`);
+	await expect(heading).toHaveText(weekLabel(lastWeek));
+	await expect(page.getByText('No articles in this week.')).toBeVisible();
+	await expect(page.getByRole('link', { name: 'This week' })).toBeVisible();
+	await page.getByRole('link', { name: 'Next week' }).click();
+	await expect(page).toHaveURL(`/?week=${formatWeek(thisWeek)}`);
+	await expect(page.getByRole('link', { name: 'Lighthouse automation' })).toBeVisible();
+
+	await page.goto('/?week=not-a-date');
+	await expect(page.getByText('"not-a-date" is not a date; use YYYY-MM-DD')).toBeVisible();
+});
 
 test('marks each article with the feeds it was found in, in their colors', async ({ page }) => {
 	await page.goto('/');
