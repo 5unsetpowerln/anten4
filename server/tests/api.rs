@@ -230,3 +230,32 @@ async fn serves_the_client_for_non_api_paths() {
     assert_eq!(api.status(), StatusCode::NOT_FOUND);
     assert_eq!(api.json::<Value>().await.unwrap()["error"], "not found");
 }
+
+#[tokio::test]
+async fn tells_browsers_what_they_may_cache() {
+    let dir = common::scratch_dir();
+    let app = common::app(dir.path(), vec![], common::fake_claude());
+    let static_dir = app.config.static_dir.clone();
+    std::fs::create_dir_all(static_dir.join("_app/immutable")).unwrap();
+    std::fs::write(static_dir.join("index.html"), "<html>client</html>").unwrap();
+    std::fs::write(static_dir.join("_app/immutable/chunk.abc123.js"), "export {}").unwrap();
+    std::fs::write(static_dir.join("_app/version.json"), r#"{"version":"1"}"#).unwrap();
+    let base = serve(app).await;
+
+    let cache_control = |path: &'static str| {
+        let base = base.clone();
+        async move {
+            let response = reqwest::get(format!("{base}{path}")).await.unwrap();
+            assert!(response.status().is_success() || response.status() == StatusCode::NOT_FOUND, "{path}");
+            response.headers()["cache-control"].to_str().unwrap().to_owned()
+        }
+    };
+    // Revalidated on every use, so a new deployment is picked up.
+    for path in ["/", "/index.html", "/articles/5", "/_app/version.json"] {
+        assert_eq!(cache_control(path).await, "no-cache", "{path}");
+    }
+    assert_eq!(cache_control("/_app/immutable/chunk.abc123.js").await, "public, max-age=31536000, immutable");
+    for path in ["/api/articles?since=2026-11-23T00:00:00Z&until=2026-11-30T00:00:00Z", "/api/articles/1", "/api/nope"] {
+        assert_eq!(cache_control(path).await, "no-store", "{path}");
+    }
+}

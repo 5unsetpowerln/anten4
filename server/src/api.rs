@@ -1,8 +1,11 @@
 use std::convert::Infallible;
 use std::sync::Arc;
 
-use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::extract::{Path, Query, Request, State};
+use axum::http::header::CACHE_CONTROL;
+use axum::http::{HeaderValue, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::Response;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::{any, get, post};
 use axum::{Json, Router};
@@ -35,6 +38,24 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/{*rest}", any(|| async { AppError::NotFound }))
         .fallback_service(client)
         .with_state(app)
+        .layer(middleware::from_fn(cache_control))
+}
+
+/// Build files named after their content never change. Everything else of the client is
+/// revalidated on every use, so a new deployment reaches browsers that loaded an older one.
+/// API responses describe changing state and are never stored.
+async fn cache_control(request: Request, next: Next) -> Response {
+    let path = request.uri().path();
+    let policy = if path.starts_with("/api/") {
+        "no-store"
+    } else if path.starts_with("/_app/immutable/") {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
+    let mut response = next.run(request).await;
+    response.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static(policy));
+    response
 }
 
 #[derive(Serialize)]
