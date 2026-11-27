@@ -1,8 +1,9 @@
 # anten4
 
-A personal news reader. The server collects RSS and Atom feeds into one list
-without telling you which site an article came from, extracts each article as
-Markdown, and uses Claude Code (your logged-in subscription, not the API) to:
+A personal news reader. The server collects RSS and Atom feeds into one list,
+storing an article found in several feeds once and marking it with each feed in
+that feed's color, extracts each article as Markdown, and uses Claude Code (your
+logged-in subscription, not the API) to:
 
 - translate the article into Japanese and summarize it in Japanese, on first open,
   each polished with [yomiyasu](https://github.com/nanaism/yomiyasu) before it is saved;
@@ -42,7 +43,7 @@ anyone who reaches it can make Claude Code run commands on the server.
 ```sh
 (cd web && mise exec -- npm ci && mise exec -- npm run build)
 (cd server && cargo build --release)
-cp anten4.example.toml anten4.toml   # then edit paths, listen address and feeds
+cp anten4.example.toml anten4.toml   # then edit paths, listen address and feeds (name, url, color)
 server/target/release/anten4 anten4.toml
 ```
 
