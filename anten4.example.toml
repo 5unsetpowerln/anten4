@@ -32,6 +32,9 @@ timeout_minutes = 30
 # holding its SKILL.md). The marketplace clone keeps this path across updates.
 yomiyasu_skill_dir = "/home/me/.claude/plugins/marketplaces/yomiyasu/skills/yomiyasu"
 
+# Each feed is shown as a source of its articles, with a mark in its color.
+# The name "Manual" is reserved for articles added by URL (shown in gray).
 [[feeds]]
 name = "Hacker News"
 url = "https://news.ycombinator.com/rss"
+color = "#ff6600"

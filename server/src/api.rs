@@ -47,16 +47,44 @@ struct ArticleSummary {
     url: String,
     domain: String,
     added_at: DateTime<Utc>,
+    sources: Vec<Source>,
 }
 
-impl From<&Article> for ArticleSummary {
-    fn from(article: &Article) -> Self {
-        let domain = url::Url::parse(&article.url)
-            .ok()
-            .and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_owned()))
-            .unwrap_or_default();
-        Self { id: article.id, title: article.title.clone(), url: article.url.clone(), domain, added_at: article.added_at }
-    }
+/// Where the article was found: a feed, or the manual source for articles added by URL.
+#[derive(Serialize)]
+struct Source {
+    name: String,
+    /// The configured feed color; null for the manual source and feeds no longer configured.
+    color: Option<String>,
+}
+
+/// Summaries of `articles` in the same order, with their sources fetched in one query.
+fn summarize(app: &App, articles: &[Article]) -> anyhow::Result<Vec<ArticleSummary>> {
+    let ids: Vec<i64> = articles.iter().map(|a| a.id).collect();
+    let mut sources = app.db.sources(&ids)?;
+    Ok(articles
+        .iter()
+        .map(|article| {
+            let domain = url::Url::parse(&article.url)
+                .ok()
+                .and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_owned()))
+                .unwrap_or_default();
+            let sources = sources
+                .remove(&article.id)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|name| Source { color: app.config.source_color(&name).map(str::to_owned), name })
+                .collect();
+            ArticleSummary {
+                id: article.id,
+                title: article.title.clone(),
+                url: article.url.clone(),
+                domain,
+                added_at: article.added_at,
+                sources,
+            }
+        })
+        .collect())
 }
 
 #[derive(Deserialize)]
@@ -69,7 +97,7 @@ async fn list(State(app): State<Arc<App>>, Query(query): Query<ListQuery>) -> Re
     let limit = query.limit.unwrap_or(DEFAULT_PAGE_SIZE).clamp(1, MAX_PAGE_SIZE);
     let articles = app.db.list_articles(query.before, limit)?;
     let next_before = (articles.len() == limit as usize).then(|| articles.last().map(|a| a.id)).flatten();
-    let articles: Vec<ArticleSummary> = articles.iter().map(Into::into).collect();
+    let articles = summarize(&app, &articles)?;
     Ok(Json(json!({ "articles": articles, "next_before": next_before })))
 }
 
@@ -119,8 +147,9 @@ struct WorkspaceInfo {
 async fn detail(State(app): State<Arc<App>>, Path(id): Path<i64>) -> Result<Json<ArticleDetail>, AppError> {
     let article = app.db.get_article(id)?.ok_or(AppError::NotFound)?;
     let running = |kind| app.jobs.is_running(id, kind);
+    let summary = summarize(&app, std::slice::from_ref(&article))?.pop().expect("one summary per article");
     Ok(Json(ArticleDetail {
-        article: (&article).into(),
+        article: summary,
         extract: Extract { state: article.extract_state, error: article.extract_error.clone() },
         original: app.workspace.read(id, Doc::Original)?,
         translation: app.workspace.read(id, Doc::Translation)?,

@@ -39,9 +39,16 @@ pub fn config(data_dir: &Path, feeds: Vec<String>, claude_bin: PathBuf) -> Confi
             timeout_minutes: 5,
             yomiyasu_skill_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-yomiyasu"),
         },
-        feeds: feeds.into_iter().enumerate().map(|(i, url)| Feed { name: format!("feed{i}"), url }).collect(),
+        feeds: feeds
+            .into_iter()
+            .enumerate()
+            .map(|(i, url)| Feed { name: format!("feed{i}"), url, color: FEED_COLORS[i].into() })
+            .collect(),
     }
 }
+
+/// The color of feed `i` in `config`.
+pub const FEED_COLORS: [&str; 3] = ["#ff6600", "#3366cc", "#22aa55"];
 
 pub fn app(data_dir: &Path, feeds: Vec<String>, claude_bin: PathBuf) -> Arc<App> {
     App::new(config(data_dir, feeds, claude_bin)).unwrap()

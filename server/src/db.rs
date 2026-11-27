@@ -1,9 +1,10 @@
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
 
 use anyhow::Context;
 use chrono::{DateTime, SecondsFormat, Utc};
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use serde::Serialize;
 
 const SCHEMA: &str = "
@@ -24,6 +25,11 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS chat_messages_article ON chat_messages(article_id, id);
+CREATE TABLE IF NOT EXISTS article_sources (
+    article_id INTEGER NOT NULL REFERENCES articles(id),
+    source TEXT NOT NULL,
+    PRIMARY KEY (article_id, source)
+);
 ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -170,6 +176,34 @@ impl Db {
         ))?;
         let rows = stmt.query_map(params![before.unwrap_or(i64::MAX), limit], article_from_row)?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Records that the article was found in `source` (a feed name, or the manual source).
+    pub fn add_source(&self, article_id: i64, source: &str) -> anyhow::Result<()> {
+        self.conn().execute(
+            "INSERT INTO article_sources (article_id, source) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
+            params![article_id, source],
+        )?;
+        Ok(())
+    }
+
+    /// The sources of each article, in the order they were first recorded.
+    pub fn sources(&self, article_ids: &[i64]) -> anyhow::Result<HashMap<i64, Vec<String>>> {
+        let mut sources: HashMap<i64, Vec<String>> = HashMap::new();
+        if article_ids.is_empty() {
+            return Ok(sources);
+        }
+        let conn = self.conn();
+        let placeholders = vec!["?"; article_ids.len()].join(", ");
+        let mut stmt = conn.prepare(&format!(
+            "SELECT article_id, source FROM article_sources WHERE article_id IN ({placeholders}) ORDER BY rowid"
+        ))?;
+        let rows = stmt.query_map(params_from_iter(article_ids), |row| Ok((row.get(0)?, row.get(1)?)))?;
+        for row in rows {
+            let (id, source) = row?;
+            sources.entry(id).or_default().push(source);
+        }
+        Ok(sources)
     }
 
     pub fn pending_extractions(&self) -> anyhow::Result<Vec<(i64, String)>> {
