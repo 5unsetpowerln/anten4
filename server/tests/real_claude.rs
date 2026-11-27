@@ -1,8 +1,11 @@
-//! Runs the real `claude` CLI (logged in, on PATH). Ignored by default because
-//! it uses the subscription and takes about a minute:
+//! Runs the real `claude` CLI (logged in, on PATH) and the real yomiyasu skill
+//! (installed from its marketplace). Ignored by default because it uses the
+//! subscription and takes a few minutes:
 //! `cargo test --test real_claude -- --ignored`
 
 mod common;
+
+use std::path::Path;
 
 use anten4::App;
 use anten4::db::Role;
@@ -22,22 +25,27 @@ fn has_kana(text: &str) -> bool {
 
 fn real_app(dir: &std::path::Path) -> std::sync::Arc<App> {
     let mut config = common::config(dir, vec![], "claude".into());
-    config.claude.generation_model = "haiku".into();
+    // yomiyasu's procedure is long; the model used in production follows it reliably.
+    config.claude.generation_model = "sonnet".into();
     config.claude.chat_model = Some("haiku".into());
+    config.claude.yomiyasu_skill_dir =
+        Path::new(&std::env::var("HOME").unwrap()).join(".claude/plugins/marketplaces/yomiyasu/skills/yomiyasu");
     App::new(config).unwrap()
 }
 
 #[tokio::test]
 #[ignore]
-async fn real_claude_translates_and_summarizes_into_japanese() {
+async fn real_claude_translates_and_summarizes_into_japanese_polished_by_yomiyasu() {
     let dir = common::scratch_dir();
     let app = real_app(dir.path());
     let id = common::seed_article(&app, "https://example.com/lighthouse", ARTICLE);
 
     start(&app, id, Generation::Translation).unwrap();
     start(&app, id, Generation::Summary).unwrap();
-    let translation_events = common::collect_events(&app, id, JobKind::Translation).await;
-    let summary_events = common::collect_events(&app, id, JobKind::Summary).await;
+    let (translation_events, summary_events) = tokio::join!(
+        common::collect_events(&app, id, JobKind::Translation),
+        common::collect_events(&app, id, JobKind::Summary)
+    );
 
     assert_eq!(translation_events.last(), Some(&JobEvent::Done), "{translation_events:?}");
     assert_eq!(summary_events.last(), Some(&JobEvent::Done), "{summary_events:?}");
@@ -46,6 +54,12 @@ async fn real_claude_translates_and_summarizes_into_japanese() {
     assert!(has_kana(&translation), "{translation}");
     assert!(has_kana(&summary), "{summary}");
     assert!(translation.contains("ZEBRA-7781"), "{translation}");
+    for (doc, saved) in [(Doc::Translation, &translation), (Doc::Summary, &summary)] {
+        let polish_dir = app.workspace.yomiyasu_dir(id, doc);
+        assert_eq!(&std::fs::read_to_string(polish_dir.join("final.md")).unwrap(), saved);
+        let runs = std::fs::read_dir(polish_dir.join(".yomiyasu/runs")).unwrap().count();
+        assert!(runs >= 1, "yomiyasu recorded its checks");
+    }
 }
 
 #[tokio::test]
