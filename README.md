@@ -4,7 +4,8 @@ A personal news reader. The server collects RSS and Atom feeds into one list
 without telling you which site an article came from, extracts each article as
 Markdown, and uses Claude Code (your logged-in subscription, not the API) to:
 
-- translate the article into Japanese and summarize it in Japanese, on first open;
+- translate the article into Japanese and summarize it in Japanese, on first open,
+  each polished with [yomiyasu](https://github.com/nanaism/yomiyasu) before it is saved;
 - chat about the article in a Claude Code session of its own, which can search
   the web and run code to verify what the article claims.
 
@@ -31,6 +32,10 @@ anyone who reaches it can make Claude Code run commands on the server.
 - Node.js for building the client, pinned in `mise.toml` (`mise install`)
 - The `claude` CLI, logged in (`claude` once interactively). `ANTHROPIC_API_KEY`
   is removed from its environment, so the subscription is always used.
+- The yomiyasu plugin for Claude Code, and Python 3 for its check scripts. Set
+  `claude.yomiyasu_skill_dir` to the skill inside its marketplace clone,
+  `~/.claude/plugins/marketplaces/yomiyasu/skills/yomiyasu`, which keeps its
+  path when the plugin is updated.
 
 ## Build and run
 
@@ -73,11 +78,18 @@ loginctl enable-linger "$USER"   # keep it running while you are logged out
 
 | Task | Invocation (always `claude -p --output-format stream-json`) |
 |---|---|
-| Translation, summary | `--safe-mode --tools "" --no-session-persistence --model <generation_model>`: no tools, because the article is untrusted input |
+| Translation, summary: draft | `--safe-mode --tools "" --no-session-persistence --model <generation_model>`: no tools, because the article is untrusted input |
+| Translation, summary: polish | `--safe-mode --no-session-persistence --model <generation_model> --permission-mode acceptEdits --permission-prompts none --tools Read,Write,Edit,Bash --allowedTools Read "Bash(python3 <skill>/scripts/yomiyasu_lint.py *)" "Bash(python3 <skill>/scripts/yomiyasu_check.py *)"` in `<article dir>/yomiyasu/<kind>/` |
 | Chat, first turn | `--safe-mode --permission-mode bypassPermissions --session-id <new uuid> --append-system-prompt <article context>` |
 | Chat, later turns | `--safe-mode --permission-mode bypassPermissions --resume <session id>` |
 
 `--safe-mode` keeps your own CLAUDE.md, hooks and plugins out of these runs.
+It also disables skills, so the polishing run is told to read yomiyasu's
+SKILL.md and follow it. The draft is streamed while it is written; the saved
+text is the polished `final.md`, and only after the server itself has run
+yomiyasu's `verify` on it (with `YOMIYASU_STATE_DIR` pointing both runs at the
+polishing directory's records). If verification fails, nothing is saved and the
+generation can be retried.
 Output is streamed to the browser with Server-Sent Events; a client that
 connects late first receives everything produced so far.
 
@@ -85,7 +97,7 @@ connects late first receives everything produced so far.
 
 ```sh
 (cd server && cargo test)                                   # uses a fake claude
-(cd server && cargo test --test real_claude -- --ignored)   # uses the real claude (haiku)
+(cd server && cargo test --test real_claude -- --ignored)   # uses the real claude and yomiyasu
 (cd web && mise exec -- npm run check && mise exec -- npm test)
 (cd web && mise exec -- npx playwright install chromium)    # once
 (cd web && mise exec -- npm run build && mise exec -- npm run test:e2e)
