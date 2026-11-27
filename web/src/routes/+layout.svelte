@@ -1,10 +1,11 @@
 <script lang="ts">
 	import '../app.css';
 	import { beforeNavigate } from '$app/navigation';
-	import { page, updated } from '$app/state';
+	import { updated } from '$app/state';
 	import { onMount } from 'svelte';
 	import favicon from '#lib/assets/favicon.svg';
 	import AddLink from '#lib/AddLink.svelte';
+	import { dock } from '#lib/dock.svelte.ts';
 	import { compactNumber, percent, windowLabel } from '#lib/format.ts';
 	import { followUsage, usage } from '#lib/usage.svelte.ts';
 	import type { LayoutProps } from './$types';
@@ -18,17 +19,14 @@
 	beforeNavigate(({ willUnload, to }) => {
 		if (updated.current && !willUnload && to?.url) location.href = to.url.href;
 	});
-
-	// An article's page splits the screen below the header between the article and its chat,
-	// each scrolling on its own, so the chat stays in view while reading.
-	const split = $derived(page.route.id === '/articles/[id]');
 </script>
 
 <svelte:head>
 	<link rel="icon" href={favicon} />
 </svelte:head>
 
-<div class:split>
+<!-- The page makes room for the chat docked at the window's edge, so the chat does not cover it. -->
+<div style:padding-right="{dock.right}px" style:padding-bottom="{dock.bottom}px">
 	<header>
 		<div class="bar">
 			<a class="brand" href="/">anten4</a>
@@ -100,18 +98,5 @@
 	main {
 		padding-top: var(--space-5);
 		padding-bottom: var(--space-7);
-	}
-
-	.split {
-		display: flex;
-		flex-direction: column;
-		height: 100dvh;
-	}
-
-	.split main {
-		flex: 1;
-		min-height: 0;
-		max-width: none;
-		padding: 0;
 	}
 </style>

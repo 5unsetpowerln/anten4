@@ -16,12 +16,17 @@
 	let {
 		articleId,
 		workspace,
-		onTurnEnd
+		draft = $bindable(''),
+		onTurnEnd,
+		onClose
 	}: {
 		articleId: number;
 		workspace: ArticleDetail['workspace'];
+		/** The message being written. */
+		draft?: string;
 		/** Called after a turn ends, e.g. to pick up a new session id. */
 		onTurnEnd: () => void;
+		onClose: () => void;
 	} = $props();
 
 	/** The running turn as it streams in: text interleaved with the tools Claude used. */
@@ -31,7 +36,6 @@
 	let live = $state<Segment[]>([]);
 	let running = $state(false);
 	let notice = $state<string | null>(null);
-	let draft = $state('');
 	let log = $state<HTMLElement | null>(null);
 	let stopStream: (() => void) | null = null;
 	let destroyed = false;
@@ -170,6 +174,11 @@
 </script>
 
 <section class="chat" aria-label="Chat">
+	<div class="head">
+		<h2>Chat</h2>
+		<Button.Root class="btn ghost" onclick={onClose}>Close</Button.Root>
+	</div>
+
 	<div class="workspace">
 		<div class="workspace-label muted">Continue this session in a terminal on the server</div>
 		<div class="workspace-row">
@@ -245,6 +254,20 @@
 		flex-direction: column;
 		min-height: 0;
 		background: var(--bg);
+	}
+
+	.head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: var(--space-2) var(--space-2) var(--space-2) var(--gutter);
+		border-bottom: 1px solid var(--border);
+	}
+
+	h2 {
+		margin: 0;
+		font-size: 1.0625rem;
+		font-weight: 650;
 	}
 
 	.workspace {
