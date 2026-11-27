@@ -11,7 +11,7 @@
 		type ArticleDetail,
 		type GenKind
 	} from '#lib/api.ts';
-	import { relativeTime } from '#lib/format.ts';
+	import { compactNumber, kindLabel, relativeTime } from '#lib/format.ts';
 
 	let { id }: { id: number } = $props();
 
@@ -167,6 +167,14 @@
 				<span aria-hidden="true">&middot;</span>
 				<a href={article.url} target="_blank" rel="noopener noreferrer">Original page</a>
 			</p>
+			{#if article.usage.total > 0}
+				<p class="usage" aria-label="Tokens used for this article">
+					<span class="usage-total">{compactNumber(article.usage.total)} tokens</span>
+					{#each article.usage.by_kind as kind (kind.name)}
+						<span>{kindLabel(kind.name)} {compactNumber(kind.total)}</span>
+					{/each}
+				</p>
+			{/if}
 		</header>
 
 		<Tabs.Root bind:value={tab} bind:ref={tabs} onValueChange={keepTabsInView}>
@@ -230,6 +238,21 @@
 		margin: 0;
 		color: var(--muted);
 		font-size: var(--text-sm);
+	}
+
+	.usage {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0 var(--space-3);
+		margin: var(--space-1) 0 0;
+		color: var(--muted);
+		font-size: var(--text-xs);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.usage-total {
+		color: var(--text);
+		font-weight: 600;
 	}
 
 	.meta span:first-child {

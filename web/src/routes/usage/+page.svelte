@@ -1,14 +1,7 @@
 <script lang="ts">
 	import type { UsageBreakdown } from '#lib/api.ts';
-	import { percent, windowLabel } from '#lib/format.ts';
+	import { kindLabel, percent, windowLabel } from '#lib/format.ts';
 	import { usage } from '#lib/usage.svelte.ts';
-
-	const kindNames: Record<string, string> = {
-		translation: 'Translation drafts',
-		summary: 'Summary drafts',
-		polish: 'Polishing (yomiyasu)',
-		chat: 'Chat'
-	};
 
 	const number = (n: number) => n.toLocaleString('en-US');
 	const date = (iso: string) => new Date(iso).toLocaleString();
@@ -92,7 +85,7 @@
 			<p class="muted">
 				<strong class="total">{number(summary.total)}</strong> tokens since {date(summary.counting_since)}.
 			</p>
-			{@render breakdown('By use', summary.by_kind, (name) => kindNames[name] ?? name)}
+			{@render breakdown('By use', summary.by_kind, kindLabel)}
 			{@render breakdown('By model', summary.by_model, (name) => name)}
 		{:else}
 			<p class="muted">No Claude Code runs recorded yet.</p>

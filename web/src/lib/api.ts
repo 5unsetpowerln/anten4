@@ -33,6 +33,8 @@ export type ArticleDetail = ArticleSummary & {
 	summary: string | null;
 	running: Record<StreamKind, boolean>;
 	workspace: { dir: string; session_id: string | null };
+	/** Tokens used by this article's runs. */
+	usage: { tokens: Tokens; total: number; by_kind: UsageBreakdown[] };
 };
 
 export type ChatMessage = {

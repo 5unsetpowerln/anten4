@@ -29,6 +29,17 @@ export function windowLabel(name: string): string {
 	return known[name] ?? name.replaceAll('_', ' ');
 }
 
+/** What a kind of Claude Code run is called in the UI, e.g. "polish" -> "Polishing (yomiyasu)". */
+export function kindLabel(kind: string): string {
+	const known: Record<string, string> = {
+		translation: 'Translation drafts',
+		summary: 'Summary drafts',
+		polish: 'Polishing (yomiyasu)',
+		chat: 'Chat'
+	};
+	return known[kind] ?? kind;
+}
+
 /** 0.104 -> "10%". */
 export function percent(fraction: number): string {
 	return `${Math.round(fraction * 100)}%`;
