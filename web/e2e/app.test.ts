@@ -168,6 +168,7 @@ test('lists collected articles and reads one as original, translation and summar
 test('chats with Claude in one session per article', async ({ page }) => {
 	await page.goto('/');
 	await page.getByRole('link', { name: 'Chat about clocks' }).click();
+	await page.getByRole('button', { name: 'Chat' }).click();
 	const chat = page.getByRole('region', { name: 'Chat' });
 	await expect(chat.getByText(/&& claude$/)).toBeVisible();
 
@@ -189,66 +190,86 @@ test('chats with Claude in one session per article', async ({ page }) => {
 	await expect(chat.getByText('resumed reply to: TOOL SLOW second question')).toBeVisible();
 
 	await page.reload();
+	await page.getByRole('button', { name: 'Chat' }).click();
 	await expect(chat.getByText('first question', { exact: true })).toBeVisible();
 	await expect(chat.getByText('resumed reply to: TOOL SLOW second question')).toBeVisible();
 });
 
-test('keeps the chat beside the article while reading, and resizes it', async ({ page }) => {
-	// Low enough for the article to scroll inside its pane.
+test('opens the chat as a sidebar beside the article, and resizes it', async ({ page }) => {
+	// Low enough for the page to scroll.
 	await page.setViewportSize({ width: 1280, height: 500 });
 	await page.goto('/');
 	await page.getByRole('link', { name: 'Lighthouse automation' }).click();
-	const reading = page.locator('.reading');
+	const article = page.getByRole('article');
 	const chat = page.getByRole('region', { name: 'Chat' });
+	const toggle = page.getByRole('button', { name: 'Chat' });
 	const message = chat.getByRole('textbox', { name: 'Message' });
-	await expect(message).toBeInViewport();
-	const width = async (locator: Locator) => (await locator.boundingBox())!.width;
+	const box = async (locator: Locator) => (await locator.boundingBox())!;
+	await expect(article.getByRole('heading', { level: 1 })).toBeVisible();
+	const fullWidth = (await box(article)).width;
 
-	// The chat is on the right and takes 40% of the width at first.
-	const readingBox = (await reading.boundingBox())!;
-	const chatBox = (await chat.boundingBox())!;
-	expect(chatBox.x).toBeGreaterThanOrEqual(readingBox.x + readingBox.width);
-	expect(Math.abs(chatBox.width - 1280 * 0.4)).toBeLessThan(2);
+	// The chat is hidden until the button is pressed.
+	await expect(chat).toHaveCount(0);
+	await toggle.click();
+	await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+	await expect(message).toBeVisible();
 
-	// Only the article's pane scrolls, so reading to its end and switching tabs leave the chat in view.
-	await reading.evaluate((el) => el.scrollTo(0, el.scrollHeight));
-	await expect.poll(() => reading.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
-	expect(await page.evaluate(() => window.scrollY)).toBe(0);
+	// It takes the right edge of the window from top to bottom, 34rem wide at first,
+	// and the article moves to its left.
+	const view = await page.evaluate(() => ({ width: document.documentElement.clientWidth, height: innerHeight }));
+	const chatBox = await box(chat);
+	expect(chatBox).toEqual({ x: view.width - 34 * 16, y: 0, width: 34 * 16, height: view.height });
+	const articleBox = await box(article);
+	expect(articleBox.x + articleBox.width).toBeLessThanOrEqual(chatBox.x);
+
+	// Reading does not close it: scrolling to the end, clicking the article and switching tabs.
+	await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+	await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0);
 	await expect(message).toBeInViewport();
+	await article.getByRole('heading', { level: 1 }).click();
 	await page.getByRole('tab', { name: 'Japanese' }).click();
 	await expect(page.getByRole('tabpanel')).toContainText('fake translation (polished)');
 	await expect(message).toBeInViewport();
 
-	// Dragging the separator 200 px to the left widens the chat by as much.
+	// Dragging its edge 100 px to the left widens it by as much.
 	const separator = page.getByRole('separator', { name: 'Resize chat' });
-	await expect(separator).toHaveAttribute('aria-valuenow', '40');
-	const drag = async (toX: number) => {
-		const handle = (await separator.boundingBox())!;
+	const drag = async (by: number) => {
+		const handle = await box(separator);
+		const x = handle.x + handle.width / 2;
 		const y = handle.y + handle.height / 2;
-		await page.mouse.move(handle.x + handle.width / 2, y);
+		await page.mouse.move(x, y);
 		await page.mouse.down();
-		await page.mouse.move(toX, y, { steps: 5 });
+		await page.mouse.move(x + by, y, { steps: 5 });
 		await page.mouse.up();
 	};
-	const before = await width(chat);
-	await drag((await separator.boundingBox())!.x - 200);
-	const widened = await width(chat);
-	expect(Math.abs(widened - before - 200)).toBeLessThan(2);
-	await expect(separator).toHaveAttribute('aria-valuenow', String(Math.round((widened / 1280) * 100)));
+	await drag(-100);
+	const widened = (await box(chat)).width;
+	expect(widened).toBe(34 * 16 + 100);
 
-	// The width is kept for the next page.
+	// After a reload the chat is hidden again, and opens as wide as it was left.
 	await page.reload();
-	await expect(message).toBeVisible();
-	expect(Math.abs((await width(chat)) - widened)).toBeLessThan(1);
+	await expect(article.getByRole('heading', { level: 1 })).toBeVisible();
+	await expect(chat).toHaveCount(0);
+	await toggle.click();
+	expect((await box(chat)).width).toBe(widened);
 
-	// The arrow keys move the separator by 5% of the width.
+	// The arrow keys move its edge by 5% of the window.
 	await separator.focus();
 	await page.keyboard.press('ArrowLeft');
-	expect(Math.abs((await width(chat)) - widened - 1280 * 0.05)).toBeLessThan(2);
+	expect((await box(chat)).width).toBe(widened + 1280 * 0.05);
 
-	// The chat does not get narrower than 18rem.
-	await drag(1279);
-	expect(await width(chat)).toBe(18 * 16);
+	// It does not get so wide that less than 30rem is left for the page, nor narrower than 18rem.
+	await drag(-1280);
+	expect((await box(chat)).width).toBe(1280 - 30 * 16);
+	expect((await box(article)).width).toBe(30 * 16 - 2 * 16);
+	await drag(1280);
+	expect((await box(chat)).width).toBe(18 * 16);
+
+	// Closing it gives the article its width back.
+	await chat.getByRole('button', { name: 'Close' }).click();
+	await expect(chat).toHaveCount(0);
+	await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+	expect((await box(article)).width).toBe(fullWidth);
 });
 
 test('adds an article by URL', async ({ page }) => {

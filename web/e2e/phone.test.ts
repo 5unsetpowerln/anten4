@@ -22,21 +22,23 @@ test('fits a 360 px wide screen', async ({ page }) => {
 	await expect(page.getByRole('tabpanel')).toContainText('fake translation (polished)');
 	await expectNoHorizontalScroll(page);
 
-	// The chat stays below the article, inside the screen.
-	const reading = page.locator('.reading');
+	// The chat opens at the bottom of the screen, and the article can still be read to its end above it.
+	await page.getByRole('button', { name: 'Chat' }).click();
 	const chat = page.getByRole('region', { name: 'Chat' });
 	await expect(chat.getByRole('textbox', { name: 'Message' })).toBeInViewport();
-	const readingBox = (await reading.boundingBox())!;
 	const chatBox = (await chat.boundingBox())!;
-	expect(chatBox.y).toBeGreaterThanOrEqual(readingBox.y + readingBox.height);
-	expect(chatBox.x).toBeGreaterThanOrEqual(0);
-	expect(chatBox.x + chatBox.width).toBeLessThanOrEqual(360);
-	expect(chatBox.y + chatBox.height).toBeLessThanOrEqual(740);
-	// The article scrolls in its pane, which must not scroll sideways either.
-	expect(await reading.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+	expect(chatBox.x).toBe(0);
+	expect(chatBox.width).toBe(360);
+	expect(chatBox.y + chatBox.height).toBe(740);
+	await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+	const article = page.getByRole('article');
+	await expect.poll(async () => {
+		const box = (await article.boundingBox())!;
+		return box.y + box.height;
+	}).toBeLessThanOrEqual(chatBox.y);
 	await expectNoHorizontalScroll(page);
 
-	// Dragging the bar between them 100 px up makes the chat 100 px taller.
+	// Dragging the bar above it 100 px up makes it 100 px taller.
 	const separator = page.getByRole('separator', { name: 'Resize chat' });
 	const handle = (await separator.boundingBox())!;
 	const x = handle.x + handle.width / 2;
@@ -44,7 +46,7 @@ test('fits a 360 px wide screen', async ({ page }) => {
 	await page.mouse.down();
 	await page.mouse.move(x, handle.y + handle.height / 2 - 100, { steps: 5 });
 	await page.mouse.up();
-	expect(Math.abs((await chat.boundingBox())!.height - chatBox.height - 100)).toBeLessThan(2);
+	expect((await chat.boundingBox())!.height).toBe(chatBox.height + 100);
 
 	// The usage tables scroll inside their own box.
 	await page.goto('/usage');
