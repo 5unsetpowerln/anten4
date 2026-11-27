@@ -16,6 +16,9 @@ use crate::usage::{Meter, PlanWindow, Tokens};
 pub enum ClaudeEvent {
     Text(String),
     Tool { name: String, input: String },
+    /// The tokens of the run so far, updated as each API request starts and ends.
+    /// The run's record comes from its result, as before.
+    Usage(Tokens),
 }
 
 pub struct Outcome {
@@ -66,6 +69,7 @@ pub async fn run(
     let mut lines = BufReader::new(child.stdout.take().expect("stdout is piped")).lines();
 
     let mut streamed = String::new();
+    let mut requests = Requests::default();
     let mut result: Option<Result<String, String>> = None;
     let read_all = async {
         while let Some(line) = lines.next_line().await? {
@@ -75,7 +79,9 @@ pub async fn run(
                 continue;
             }
             match event["type"].as_str() {
-                Some("stream_event") => handle_stream_event(&event["event"], &mut streamed, &mut on_event),
+                Some("stream_event") => {
+                    handle_stream_event(&event["event"], &mut streamed, &mut requests, &mut on_event)
+                }
                 Some("assistant") => {
                     for block in event["message"]["content"].as_array().into_iter().flatten() {
                         if block["type"] == "tool_use" {
@@ -154,12 +160,50 @@ fn plan_windows(info: &Value) -> Vec<PlanWindow> {
         .collect()
 }
 
-fn handle_stream_event(event: &Value, streamed: &mut String, on_event: &mut impl FnMut(ClaudeEvent)) {
+/// The tokens of the API requests of a run: each request reports its usage when it starts
+/// (`message_start`) and its final usage when it ends (`message_delta`).
+#[derive(Default)]
+struct Requests {
+    finished: Tokens,
+    current: Tokens,
+}
+
+impl Requests {
+    fn update(&mut self, usage: &Value, on_event: &mut impl FnMut(ClaudeEvent)) {
+        let count = |key: &str| usage[key].as_i64().unwrap_or(0);
+        self.current = Tokens {
+            input: count("input_tokens"),
+            output: count("output_tokens"),
+            cache_creation: count("cache_creation_input_tokens"),
+            cache_read: count("cache_read_input_tokens"),
+        };
+        let mut total = self.finished.clone();
+        total.add(&self.current);
+        on_event(ClaudeEvent::Usage(total));
+    }
+
+    fn finish(&mut self) {
+        let current = std::mem::take(&mut self.current);
+        self.finished.add(&current);
+    }
+}
+
+fn handle_stream_event(
+    event: &Value,
+    streamed: &mut String,
+    requests: &mut Requests,
+    on_event: &mut impl FnMut(ClaudeEvent),
+) {
     match event["type"].as_str() {
-        Some("message_start") if !streamed.is_empty() => {
-            streamed.push_str("\n\n");
-            on_event(ClaudeEvent::Text("\n\n".into()));
+        Some("message_start") => {
+            if !streamed.is_empty() {
+                streamed.push_str("\n\n");
+                on_event(ClaudeEvent::Text("\n\n".into()));
+            }
+            requests.update(&event["message"]["usage"], on_event);
         }
+        Some("message_delta") => requests.update(&event["usage"], on_event),
+        Some("message_stop") => requests.finish(),
         Some("content_block_delta") if event["delta"]["type"] == "text_delta" => {
             let text = event["delta"]["text"].as_str().unwrap_or_default();
             streamed.push_str(text);

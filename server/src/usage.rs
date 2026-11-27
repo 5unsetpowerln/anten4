@@ -44,7 +44,7 @@ impl Tokens {
         self.input + self.output + self.cache_creation + self.cache_read
     }
 
-    fn add(&mut self, other: &Tokens) {
+    pub fn add(&mut self, other: &Tokens) {
         self.input += other.input;
         self.output += other.output;
         self.cache_creation += other.cache_creation;

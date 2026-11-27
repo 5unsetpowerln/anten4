@@ -33,11 +33,13 @@ impl JobEvent {
     }
 }
 
-impl From<ClaudeEvent> for JobEvent {
-    fn from(event: ClaudeEvent) -> Self {
+impl JobEvent {
+    /// What clients of the job see of a claude event; the tokens used are not part of the output.
+    pub fn from_claude(event: ClaudeEvent) -> Option<Self> {
         match event {
-            ClaudeEvent::Text(text) => Self::Text(text),
-            ClaudeEvent::Tool { name, input } => Self::Tool { name, input },
+            ClaudeEvent::Text(text) => Some(Self::Text(text)),
+            ClaudeEvent::Tool { name, input } => Some(Self::Tool { name, input }),
+            ClaudeEvent::Usage(_) => None,
         }
     }
 }

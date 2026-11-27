@@ -58,7 +58,9 @@ async fn reply(app: &App, article: &Article, message: &str, job: &JobGuard) -> a
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let meter = Meter { db: &app.db, usage: &app.usage, kind: RunKind::Chat, article_id: article.id };
     let outcome = claude::run(&app.config.claude, &app.workspace.dir(article.id), &args, &[], message, &meter, |event| {
-        job.emit(event.into())
+        if let Some(event) = JobEvent::from_claude(event) {
+            job.emit(event);
+        }
     })
     .await?;
     // Saved only after a successful turn, so a failed first turn never leaves an id that cannot be resumed.

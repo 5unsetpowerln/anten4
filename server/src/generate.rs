@@ -4,17 +4,17 @@
 
 use std::sync::Arc;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::App;
-use crate::claude;
+use crate::claude::{self, ClaudeEvent};
 use crate::error::AppError;
 use crate::jobs::{JobEvent, JobGuard, JobKind};
-use crate::usage::{Meter, RunKind};
+use crate::usage::{Meter, RunKind, Tokens};
 use crate::workspace::Doc;
 use crate::yomiyasu;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Generation {
     Translation,
@@ -67,40 +67,104 @@ impl Generation {
     }
 }
 
-/// Starts generating unless the result exists. A generation already running is left alone.
-pub fn start(app: &Arc<App>, id: i64, generation: Generation) -> Result<(), AppError> {
+/// How a generation is getting on, for whoever runs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Progress {
+    /// It got a generation slot and Claude is writing the draft.
+    Drafting,
+    Polishing,
+    /// The tokens used so far by the draft and the polishing together.
+    Tokens(Tokens),
+}
+
+/// A generation registered as a running job, ready to run.
+pub struct Prepared {
+    id: i64,
+    generation: Generation,
+    original: String,
+    job: JobGuard,
+}
+
+/// Registers the generation unless the result exists; None when the same one is already running.
+pub fn prepare(app: &App, id: i64, generation: Generation) -> Result<Option<Prepared>, AppError> {
     app.db.get_article(id)?.ok_or(AppError::NotFound)?;
     let original = app
         .workspace
         .read(id, Doc::Original)?
         .ok_or(AppError::Conflict("the article body is not available"))?;
-    if app.workspace.read(id, generation.doc())?.is_some() {
+    if app.workspace.has(id, generation.doc()) {
         return Err(AppError::Conflict("already generated"));
     }
-    let Some(job) = app.jobs.start(id, generation.job()) else { return Ok(()) };
+    Ok(app.jobs.start(id, generation.job()).map(|job| Prepared { id, generation, original, job }))
+}
+
+/// Starts generating in the background unless the result exists. A generation already running is left alone.
+pub fn start(app: &Arc<App>, id: i64, generation: Generation) -> Result<(), AppError> {
+    let Some(prepared) = prepare(app, id, generation)? else { return Ok(()) };
     let app = app.clone();
     tokio::spawn(async move {
-        match generate(&app, id, generation, &original, &job).await {
-            Ok(()) => job.finish(JobEvent::Done),
-            Err(e) => job.finish(JobEvent::Error(format!("{e:#}"))),
-        }
+        let _ = prepared.run(&app, |_| {}).await;
     });
     Ok(())
 }
 
+impl Prepared {
+    /// Generates and saves the result, then ends the job. Dropping the future stops Claude at once
+    /// and saves nothing, since the result is saved only after polishing.
+    pub async fn run(self, app: &App, on_progress: impl FnMut(Progress)) -> Result<(), String> {
+        let Self { id, generation, original, job } = self;
+        match generate(app, id, generation, &original, &job, on_progress).await {
+            Ok(()) => {
+                job.finish(JobEvent::Done);
+                Ok(())
+            }
+            Err(e) => {
+                let message = format!("{e:#}");
+                job.finish(JobEvent::Error(message.clone()));
+                Err(message)
+            }
+        }
+    }
+}
+
 /// Streams a draft written without tools, then saves it only after yomiyasu has polished it.
-async fn generate(app: &App, id: i64, generation: Generation, original: &str, job: &JobGuard) -> anyhow::Result<()> {
+async fn generate(
+    app: &App,
+    id: i64,
+    generation: Generation,
+    original: &str,
+    job: &JobGuard,
+    mut on_progress: impl FnMut(Progress),
+) -> anyhow::Result<()> {
     let _slot = app.generation_slots.acquire().await?;
+    on_progress(Progress::Drafting);
     let prompt = format!("{}\n\n<article>\n{original}\n</article>\n", generation.instruction());
     let config = &app.config.claude;
     let args = ["--safe-mode", "--tools", "", "--no-session-persistence", "--model", &config.generation_model];
     let meter = Meter { db: &app.db, usage: &app.usage, kind: generation.run_kind(), article_id: id };
-    let draft =
-        claude::run(config, &app.workspace.dir(id), &args, &[], &prompt, &meter, |event| job.emit(event.into())).await?;
+    let mut drafted = Tokens::default();
+    let draft = claude::run(config, &app.workspace.dir(id), &args, &[], &prompt, &meter, |event| match event {
+        ClaudeEvent::Usage(tokens) => {
+            on_progress(Progress::Tokens(tokens.clone()));
+            drafted = tokens;
+        }
+        event => {
+            if let Some(event) = JobEvent::from_claude(event) {
+                job.emit(event);
+            }
+        }
+    })
+    .await?;
 
     job.emit(JobEvent::Stage("polishing".into()));
+    on_progress(Progress::Polishing);
     let dir = app.workspace.yomiyasu_dir(id, generation.doc());
     let meter = Meter { kind: RunKind::Polish, ..meter };
-    let polished = yomiyasu::polish(config, &dir, &draft.result, generation.description(), &meter).await?;
+    let polished = yomiyasu::polish(config, &dir, &draft.result, generation.description(), &meter, |tokens| {
+        let mut total = drafted.clone();
+        total.add(&tokens);
+        on_progress(Progress::Tokens(total));
+    })
+    .await?;
     app.workspace.write(id, generation.doc(), &polished)
 }

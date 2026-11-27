@@ -54,6 +54,10 @@ impl Workspace {
         }
     }
 
+    pub fn has(&self, id: i64, doc: Doc) -> bool {
+        self.dir(id).join(doc.file_name()).exists()
+    }
+
     /// Writes through a temporary file so readers never see a partial document.
     pub fn write(&self, id: i64, doc: Doc, content: &str) -> anyhow::Result<()> {
         let dir = self.ensure_dir(id)?;

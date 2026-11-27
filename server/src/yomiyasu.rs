@@ -10,9 +10,9 @@ use std::path::Path;
 use anyhow::{Context, bail};
 use tokio::process::Command;
 
-use crate::claude;
+use crate::claude::{self, ClaudeEvent};
 use crate::config::ClaudeConfig;
-use crate::usage::Meter;
+use crate::usage::{Meter, Tokens};
 
 const DRAFT: &str = "draft.md";
 const FINAL: &str = "final.md";
@@ -31,6 +31,7 @@ pub async fn polish(
     draft: &str,
     description: &str,
     meter: &Meter<'_>,
+    mut on_tokens: impl FnMut(Tokens),
 ) -> anyhow::Result<String> {
     if dir.exists() {
         std::fs::remove_dir_all(dir).with_context(|| format!("removing {}", dir.display()))?;
@@ -74,7 +75,12 @@ pub async fn polish(
          When {FINAL} is verified, reply with the single word: done\n"
     );
     // Claude's own messages here are about the procedure, not part of the text, so they are not streamed.
-    claude::run(config, dir, &args, &[(STATE_DIR_VARIABLE, &state_dir(dir))], &prompt, meter, |_| {}).await?;
+    claude::run(config, dir, &args, &[(STATE_DIR_VARIABLE, &state_dir(dir))], &prompt, meter, |event| {
+        if let ClaudeEvent::Usage(tokens) = event {
+            on_tokens(tokens);
+        }
+    })
+    .await?;
     verify(config, dir).await?;
     std::fs::read_to_string(dir.join(FINAL)).with_context(|| format!("reading {FINAL}"))
 }
