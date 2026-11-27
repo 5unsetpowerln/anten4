@@ -1,3 +1,5 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { addWeeks, formatWeek, weekLabel, weekStart } from '../src/lib/week.ts';
 
@@ -8,6 +10,38 @@ function row(page: Page, title: string): Locator {
 function dotColor(mark: Locator): Promise<string> {
 	return mark.evaluate((el) => getComputedStyle(el, '::before').backgroundColor);
 }
+
+test('an open tab switches to a newly deployed client on its next navigation', async ({ page }) => {
+	const versionFile = resolve(import.meta.dirname, '../build/_app/version.json');
+	const deployed = readFileSync(versionFile, 'utf8');
+	await page.clock.install();
+	await page.goto('/');
+	// A full page load discards this marker; switching pages inside the app keeps it.
+	await page.evaluate(() => Object.assign(window, { marker: true }));
+	const marker = () => page.evaluate(() => 'marker' in window);
+	const poll = async () => {
+		const checked = page.waitForResponse((response) => response.url().endsWith('/_app/version.json'));
+		await page.clock.fastForward('01:01');
+		await checked;
+	};
+
+	// An article no other test generates for, since the server state is shared.
+	await poll();
+	await page.getByRole('link', { name: 'Blog only story' }).click();
+	await expect(page.getByRole('heading', { level: 1, name: 'Blog only story' })).toBeVisible();
+	expect(await marker(), 'same version: the page is switched inside the app').toBe(true);
+
+	try {
+		// What a deployment changes for an open tab.
+		writeFileSync(versionFile, JSON.stringify({ version: 'deployed-later' }));
+		await poll();
+		await page.getByRole('link', { name: 'anten4' }).click();
+		await expect(page.getByRole('link', { name: 'Blog only story' })).toBeVisible();
+		expect(await marker(), 'new version: the next page is loaded from the server').toBe(false);
+	} finally {
+		writeFileSync(versionFile, deployed);
+	}
+});
 
 test('pages the list by week', async ({ page }) => {
 	const thisWeek = weekStart(new Date());
