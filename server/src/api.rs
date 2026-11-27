@@ -22,9 +22,6 @@ use crate::jobs::{JobEvent, JobKind, Subscription};
 use crate::workspace::Doc;
 use crate::{chat, collect, generate};
 
-const DEFAULT_PAGE_SIZE: u32 = 50;
-const MAX_PAGE_SIZE: u32 = 200;
-
 /// The API under `/api`; every other path serves the single-page client.
 pub fn router(app: Arc<App>) -> Router {
     let static_dir = &app.config.static_dir;
@@ -89,16 +86,21 @@ fn summarize(app: &App, articles: &[Article]) -> anyhow::Result<Vec<ArticleSumma
 
 #[derive(Deserialize)]
 struct ListQuery {
-    before: Option<i64>,
-    limit: Option<u32>,
+    since: DateTime<Utc>,
+    until: DateTime<Utc>,
 }
 
+/// Every article added in [since, until), newest first, and whether any were added before or after it.
 async fn list(State(app): State<Arc<App>>, Query(query): Query<ListQuery>) -> Result<Json<Value>, AppError> {
-    let limit = query.limit.unwrap_or(DEFAULT_PAGE_SIZE).clamp(1, MAX_PAGE_SIZE);
-    let articles = app.db.list_articles(query.before, limit)?;
-    let next_before = (articles.len() == limit as usize).then(|| articles.last().map(|a| a.id)).flatten();
-    let articles = summarize(&app, &articles)?;
-    Ok(Json(json!({ "articles": articles, "next_before": next_before })))
+    if query.since >= query.until {
+        return Err(AppError::BadRequest("since must be earlier than until".into()));
+    }
+    let articles = summarize(&app, &app.db.list_between(query.since, query.until)?)?;
+    Ok(Json(json!({
+        "articles": articles,
+        "has_older": app.db.has_added_before(query.since)?,
+        "has_newer": app.db.has_added_since(query.until)?,
+    })))
 }
 
 #[derive(Deserialize)]

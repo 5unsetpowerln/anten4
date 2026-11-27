@@ -13,7 +13,7 @@ async fn collects_feeds_into_one_deduplicated_list() {
 
     collect_once(&app).await;
 
-    let articles = app.db.list_articles(None, 50).unwrap();
+    let articles = common::all_articles(&app);
     let urls: Vec<_> = articles.iter().map(|a| a.url.as_str()).collect();
     assert_eq!(
         urls,
@@ -24,7 +24,7 @@ async fn collects_feeds_into_one_deduplicated_list() {
     assert_eq!(a1.title, "Article One");
 
     collect_once(&app).await;
-    assert_eq!(app.db.list_articles(None, 50).unwrap().len(), 3, "a second pass adds nothing");
+    assert_eq!(common::all_articles(&app).len(), 3, "a second pass adds nothing");
 }
 
 #[tokio::test]

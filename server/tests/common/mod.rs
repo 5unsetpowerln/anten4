@@ -118,6 +118,12 @@ async fn article(UrlPath(name): UrlPath<String>) -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], article_html(&format!("Story {name}"))).into_response()
 }
 
+/// Every article stored by a test, newest first.
+pub fn all_articles(app: &App) -> Vec<anten4::db::Article> {
+    let now = chrono::Utc::now();
+    app.db.list_between(now - chrono::Duration::days(1), now + chrono::Duration::days(1)).unwrap()
+}
+
 pub fn fake_claude() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-claude")
 }

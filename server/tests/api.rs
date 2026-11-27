@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use anten4::App;
 use anten4::collect::collect_once;
+use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -35,17 +36,72 @@ fn sse_text(events: &[(String, Value)]) -> String {
     events.iter().filter(|(e, _)| e == "text").map(|(_, d)| d["text"].as_str().unwrap()).collect()
 }
 
+fn at(time: &str) -> DateTime<Utc> {
+    time.parse().unwrap()
+}
+
+async fn list(base: &str, since: &str, until: &str) -> Value {
+    reqwest::get(format!("{base}/api/articles?since={since}&until={until}")).await.unwrap().json().await.unwrap()
+}
+
+/// The articles added within an hour of now.
+async fn list_around_now(base: &str) -> Value {
+    let now = Utc::now();
+    let iso = |time: DateTime<Utc>| time.to_rfc3339_opts(SecondsFormat::Secs, true);
+    list(base, &iso(now - Duration::hours(1)), &iso(now + Duration::hours(1))).await
+}
+
+fn titles(page: &Value) -> Vec<&str> {
+    page["articles"].as_array().unwrap().iter().map(|a| a["title"].as_str().unwrap()).collect()
+}
+
 #[tokio::test]
-async fn lists_articles_page_by_page_and_shows_details() {
+async fn lists_the_articles_added_in_a_period() {
+    let dir = common::scratch_dir();
+    let app = common::app(dir.path(), vec![], common::fake_claude());
+    for (title, time) in [
+        ("previous week", "2026-11-16T10:00:00Z"),
+        ("start of the week", "2026-11-23T00:00:00Z"),
+        ("middle of the week", "2026-11-25T12:00:00Z"),
+        ("start of the next week", "2026-11-30T00:00:00Z"),
+    ] {
+        app.db.insert_article(&format!("https://example.com/{title}"), title, at(time)).unwrap();
+    }
+    let base = serve(app).await;
+
+    let week = list(&base, "2026-11-23T00:00:00Z", "2026-11-30T00:00:00Z").await;
+    assert_eq!(titles(&week), ["middle of the week", "start of the week"], "since is included, until is not");
+    assert_eq!((&week["has_older"], &week["has_newer"]), (&json!(true), &json!(true)));
+
+    let next = list(&base, "2026-11-30T00:00:00Z", "2026-12-07T00:00:00Z").await;
+    assert_eq!(titles(&next), ["start of the next week"]);
+    assert_eq!((&next["has_older"], &next["has_newer"]), (&json!(true), &json!(false)));
+
+    let earlier = list(&base, "2026-11-02T00:00:00Z", "2026-11-09T00:00:00Z").await;
+    assert!(titles(&earlier).is_empty());
+    assert_eq!((&earlier["has_older"], &earlier["has_newer"]), (&json!(false), &json!(true)));
+
+    // Offsets other than UTC mean the same instants: Monday 0:00 in Japan.
+    let japan = list(&base, "2026-11-23T00:00:00%2B09:00", "2026-11-30T00:00:00%2B09:00").await;
+    assert_eq!(titles(&japan), ["middle of the week", "start of the week"]);
+
+    for query in ["", "?since=2026-11-23T00:00:00Z", "?since=2026-11-30T00:00:00Z&until=2026-11-23T00:00:00Z"] {
+        let response = reqwest::get(format!("{base}/api/articles{query}")).await.unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{query}");
+    }
+}
+
+#[tokio::test]
+async fn lists_collected_articles_with_sources_and_shows_details() {
     let site = common::mock_site().await;
     let dir = common::scratch_dir();
     let app = common::app(dir.path(), vec![format!("{site}/rss.xml"), format!("{site}/atom.xml")], common::fake_claude());
     collect_once(&app).await;
     let base = serve(app.clone()).await;
 
-    let page: Value = reqwest::get(format!("{base}/api/articles?limit=2")).await.unwrap().json().await.unwrap();
+    let page = list_around_now(&base).await;
     let first = page["articles"].as_array().unwrap();
-    assert_eq!(first.len(), 2);
+    assert_eq!(first.len(), 3);
     assert_eq!(first[1]["title"], "Article One");
     assert_eq!(first[1]["domain"], "127.0.0.1");
     assert_eq!(
@@ -55,16 +111,6 @@ async fn lists_articles_page_by_page_and_shows_details() {
             { "name": "feed1", "color": common::FEED_COLORS[1] }
         ])
     );
-    assert_eq!(page["next_before"], first[1]["id"]);
-
-    let rest: Value = reqwest::get(format!("{base}/api/articles?limit=2&before={}", page["next_before"]))
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(rest["articles"].as_array().unwrap().len(), 1);
-    assert_eq!(rest["next_before"], Value::Null);
 
     let id = first[1]["id"].as_i64().unwrap();
     let detail: Value = reqwest::get(format!("{base}/api/articles/{id}")).await.unwrap().json().await.unwrap();
@@ -103,8 +149,8 @@ async fn adds_articles_by_url() {
     assert_eq!(existing.status(), StatusCode::OK);
     assert_eq!(existing.json::<Value>().await.unwrap()["id"], id);
 
-    let list: Value = reqwest::get(format!("{base}/api/articles")).await.unwrap().json().await.unwrap();
-    assert_eq!(list["articles"][0]["sources"], json!([{ "name": "Manual", "color": null }]));
+    let page = list_around_now(&base).await;
+    assert_eq!(page["articles"][0]["sources"], json!([{ "name": "Manual", "color": null }]));
 }
 
 #[tokio::test]

@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS articles (
     extract_error TEXT,
     session_id TEXT
 );
+CREATE INDEX IF NOT EXISTS articles_added_at ON articles(added_at);
 CREATE TABLE IF NOT EXISTS chat_messages (
     id INTEGER PRIMARY KEY,
     article_id INTEGER NOT NULL REFERENCES articles(id),
@@ -168,14 +169,27 @@ impl Db {
             .optional()?)
     }
 
-    /// Newest first; `before` is an exclusive upper bound on the id.
-    pub fn list_articles(&self, before: Option<i64>, limit: u32) -> anyhow::Result<Vec<Article>> {
+    // Timestamps are stored in one fixed RFC 3339 format (see `timestamp`), so comparing the
+    // strings compares the times.
+
+    /// Articles added at or after `since` and before `until`, newest first.
+    pub fn list_between(&self, since: DateTime<Utc>, until: DateTime<Utc>) -> anyhow::Result<Vec<Article>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(&format!(
-            "SELECT {ARTICLE_COLUMNS} FROM articles WHERE id < ?1 ORDER BY id DESC LIMIT ?2"
+            "SELECT {ARTICLE_COLUMNS} FROM articles WHERE added_at >= ?1 AND added_at < ?2 ORDER BY id DESC"
         ))?;
-        let rows = stmt.query_map(params![before.unwrap_or(i64::MAX), limit], article_from_row)?;
+        let rows = stmt.query_map(params![timestamp(since), timestamp(until)], article_from_row)?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn has_added_before(&self, time: DateTime<Utc>) -> anyhow::Result<bool> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM articles WHERE added_at < ?1)";
+        Ok(self.conn().query_row(sql, [timestamp(time)], |row| row.get(0))?)
+    }
+
+    pub fn has_added_since(&self, time: DateTime<Utc>) -> anyhow::Result<bool> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM articles WHERE added_at >= ?1)";
+        Ok(self.conn().query_row(sql, [timestamp(time)], |row| row.get(0))?)
     }
 
     /// Records that the article was found in `source` (a feed name, or the manual source).
