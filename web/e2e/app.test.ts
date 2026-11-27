@@ -213,6 +213,9 @@ test('opens the chat as a sidebar beside the article, and resizes it', async ({ 
 	await toggle.click();
 	await expect(toggle).toHaveAttribute('aria-pressed', 'true');
 	await expect(message).toBeVisible();
+	// Beside the article, the command to continue in a terminal is shown without folding.
+	await expect(chat.getByText(/&& claude$/)).toBeVisible();
+	await expect(chat.getByRole('button', { name: 'Continue this session in a terminal on the server' })).toHaveCount(0);
 
 	// It takes the right edge of the window from top to bottom, 34rem wide at first,
 	// and the article moves to its left.

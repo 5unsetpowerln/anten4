@@ -48,6 +48,19 @@ test('fits a 360 px wide screen', async ({ page }) => {
 	await page.mouse.up();
 	expect((await chat.boundingBox())!.height).toBe(chatBox.height + 100);
 
+	// The command to continue in a terminal is folded away until it is asked for.
+	const terminal = chat.getByRole('button', { name: 'Continue this session in a terminal on the server' });
+	const command = chat.getByText(/&& claude$/);
+	await expect(terminal).toHaveAttribute('aria-expanded', 'false');
+	await expect(command).toBeHidden();
+	await expect(chat.getByRole('button', { name: 'Copy' })).toBeHidden();
+	await terminal.click();
+	await expect(command).toBeVisible();
+	await expect(chat.getByRole('button', { name: 'Copy' })).toBeVisible();
+	await expectNoHorizontalScroll(page);
+	await terminal.click();
+	await expect(command).toBeHidden();
+
 	// The usage tables scroll inside their own box.
 	await page.goto('/usage');
 	await expect(page.getByRole('heading', { level: 1, name: 'Usage' })).toBeVisible();
