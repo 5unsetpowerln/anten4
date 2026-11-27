@@ -1,9 +1,11 @@
 <script lang="ts">
-	import { Button, Tabs, Toggle } from 'bits-ui';
+	import { Button, Toggle } from 'bits-ui';
 	import { onDestroy, onMount } from 'svelte';
+	import ArticleHeading from '#lib/ArticleHeading.svelte';
 	import Chat from '#lib/Chat.svelte';
 	import DockPanel from '#lib/DockPanel.svelte';
 	import Markdown from '#lib/Markdown.svelte';
+	import ReaderTabs from '#lib/ReaderTabs.svelte';
 	import {
 		errorMessage,
 		generate,
@@ -12,7 +14,7 @@
 		type ArticleDetail,
 		type GenKind
 	} from '#lib/api.ts';
-	import { compactNumber, kindLabel, relativeTime } from '#lib/format.ts';
+	import { compactNumber, kindLabel } from '#lib/format.ts';
 
 	let { id }: { id: number } = $props();
 
@@ -22,8 +24,6 @@
 
 	let article = $state<ArticleDetail | null>(null);
 	let loadError = $state<string | null>(null);
-	let tab = $state('original');
-	let tabs = $state<HTMLElement | null>(null);
 	let chatOpen = $state(false);
 	/** Kept here so that closing the chat does not throw away an unsent message. */
 	let chatDraft = $state('');
@@ -97,13 +97,6 @@
 		if (loaded) start(loaded, kind);
 	}
 
-	// Switching tabs deep inside a long text would otherwise land somewhere in the middle of the other one.
-	function keepTabsInView() {
-		if (!tabs) return;
-		const top = tabs.getBoundingClientRect().top + window.scrollY;
-		if (window.scrollY > top) window.scrollTo({ top });
-	}
-
 	onMount(init);
 
 	onDestroy(() => {
@@ -156,21 +149,10 @@
 {/if}
 
 {#if article}
+	<!-- Snippets do not see that `article` is set, but they see this constant. -->
+	{@const loaded = article}
 	<article>
-		<header>
-			<h1>{article.title}</h1>
-			<p class="meta">
-				{#if article.ad}
-					<span class="ad">Ad</span>
-				{/if}
-				<span>{article.domain}</span>
-				<span aria-hidden="true">&middot;</span>
-				<time datetime={article.added_at} title={new Date(article.added_at).toLocaleString()}>
-					Added {relativeTime(article.added_at)}
-				</time>
-				<span aria-hidden="true">&middot;</span>
-				<a href={article.url} target="_blank" rel="noopener noreferrer">Original page</a>
-			</p>
+		<ArticleHeading {article}>
 			{#if article.usage.total > 0}
 				<p class="usage" aria-label="Tokens used for this article">
 					<span class="usage-total">{compactNumber(article.usage.total)} tokens</span>
@@ -179,44 +161,34 @@
 					{/each}
 				</p>
 			{/if}
-		</header>
+		</ArticleHeading>
 
-		<Tabs.Root bind:value={tab} bind:ref={tabs} onValueChange={keepTabsInView}>
-			<div class="bar">
-				<Tabs.List class="tab-list">
-					<Tabs.Trigger class="tab" value="original">Original</Tabs.Trigger>
-					<Tabs.Trigger class="tab" value="translation" data-busy={generation.translation.busy || undefined}>
-						Japanese
-					</Tabs.Trigger>
-					<Tabs.Trigger class="tab" value="summary" data-busy={generation.summary.busy || undefined}>
-						Summary
-					</Tabs.Trigger>
-				</Tabs.List>
-				<Toggle.Root class="btn chat-toggle" bind:pressed={chatOpen}>Chat</Toggle.Root>
-			</div>
-
-			<Tabs.Content class="panel" value="original">
-				{#if article.extract.state === 'pending'}
+		<ReaderTabs busy={{ translation: generation.translation.busy, summary: generation.summary.busy }}>
+			{#snippet original()}
+				{#if loaded.extract.state === 'pending'}
 					<p class="status"><span class="spinner"></span> Fetching the article...</p>
-				{:else if article.extract.state === 'failed'}
+				{:else if loaded.extract.state === 'failed'}
 					<div class="notice" role="alert">
 						<p class="error">Could not extract the article.</p>
-						{#if article.extract.error}
-							<p class="error">{article.extract.error}</p>
+						{#if loaded.extract.error}
+							<p class="error">{loaded.extract.error}</p>
 						{/if}
-						<a href={article.url} target="_blank" rel="noopener noreferrer">Read it on the original page</a>
+						<a href={loaded.url} target="_blank" rel="noopener noreferrer">Read it on the original page</a>
 					</div>
-				{:else if article.original !== null}
-					<Markdown source={article.original} />
+				{:else if loaded.original !== null}
+					<Markdown source={loaded.original} />
 				{/if}
-			</Tabs.Content>
-			<Tabs.Content class="panel" value="translation">
-				{@render generated(article, 'translation')}
-			</Tabs.Content>
-			<Tabs.Content class="panel" value="summary">
-				{@render generated(article, 'summary')}
-			</Tabs.Content>
-		</Tabs.Root>
+			{/snippet}
+			{#snippet translation()}
+				{@render generated(loaded, 'translation')}
+			{/snippet}
+			{#snippet summary()}
+				{@render generated(loaded, 'summary')}
+			{/snippet}
+			{#snippet actions()}
+				<Toggle.Root class="btn chat-toggle" bind:pressed={chatOpen}>Chat</Toggle.Root>
+			{/snippet}
+		</ReaderTabs>
 	</article>
 
 	{#if chatOpen}
@@ -235,27 +207,6 @@
 {/if}
 
 <style>
-	header {
-		margin-bottom: var(--space-4);
-	}
-
-	h1 {
-		margin: 0 0 var(--space-2);
-		font-size: 1.625rem;
-		line-height: 1.3;
-		letter-spacing: -0.01em;
-		overflow-wrap: anywhere;
-	}
-
-	.meta {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-1) var(--space-2);
-		margin: 0;
-		color: var(--muted);
-		font-size: var(--text-sm);
-	}
-
 	.usage {
 		display: flex;
 		flex-wrap: wrap;
@@ -269,22 +220,6 @@
 	.usage-total {
 		color: var(--text);
 		font-weight: 600;
-	}
-
-	.meta span:first-child {
-		overflow-wrap: anywhere;
-	}
-
-	.bar {
-		position: sticky;
-		top: 0;
-		z-index: 10;
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		padding: var(--space-2) 0;
-		border-bottom: 1px solid var(--border);
-		background: var(--bg);
 	}
 
 	.status {
@@ -306,68 +241,9 @@
 		overflow-wrap: anywhere;
 	}
 
-	/* Bits UI renders the tab elements, so reach them through this component's <article>. */
-	article :global {
-		.tab-list {
-			display: flex;
-			flex: 1;
-			min-width: 0;
-			gap: 2px;
-			padding: 3px;
-			border-radius: var(--radius-2);
-			background: var(--surface-2);
-		}
-
-		.tab {
-			position: relative;
-			flex: 1;
-			min-width: 0;
-			min-height: 30px;
-			padding: 0 var(--space-2);
-			border: 0;
-			border-radius: 7px;
-			background: transparent;
-			color: var(--muted);
-			font-size: var(--text-sm);
-			font-weight: 550;
-			white-space: nowrap;
-			overflow: hidden;
-			text-overflow: ellipsis;
-			cursor: pointer;
-		}
-
-		.tab[data-state='active'] {
-			background: var(--surface);
-			color: var(--text);
-			box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
-		}
-
-		/* A dot on the tab while its text is being generated. */
-		.tab[data-busy]::after {
-			content: '';
-			position: absolute;
-			top: 5px;
-			right: 5px;
-			width: 6px;
-			height: 6px;
-			border-radius: 50%;
-			background: var(--accent);
-			animation: pulse 1.2s ease-in-out infinite;
-		}
-
-		.panel {
-			max-width: var(--measure);
-			padding-top: var(--space-5);
-			font-size: var(--text-reading);
-		}
-
-		.panel:focus-visible {
-			outline: none;
-		}
-
-		.chat-toggle[data-state='on'] {
-			border-color: var(--accent);
-			background: var(--surface-2);
-		}
+	/* Bits UI renders the button, so reach it through this component's <article>. */
+	article :global(.chat-toggle[data-state='on']) {
+		border-color: var(--accent);
+		background: var(--surface-2);
 	}
 </style>
