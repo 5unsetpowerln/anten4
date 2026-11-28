@@ -40,6 +40,16 @@ color = "#3366cc"
 name = "Mock HN"
 url = "http://127.0.0.1:${sitePort}/hn.xml"
 color = "#22aa55"
+
+[[feeds]]
+name = "Mock Offline"
+url = "http://127.0.0.1:${sitePort}/offline.xml"
+color = "#aa33aa"
+
+[[feeds]]
+name = "Mock Hang"
+url = "http://127.0.0.1:${sitePort}/hang.xml"
+color = "#888800"
 `
 );
 

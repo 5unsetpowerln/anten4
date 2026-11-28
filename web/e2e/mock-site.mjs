@@ -19,9 +19,10 @@ const atom = `<?xml version="1.0" encoding="utf-8"?>
 </feed>`;
 
 function article(name) {
-	// SLOW makes the fake claude stream its answer in visible steps.
+	// SLOW makes the fake claude stream its answer in visible steps; HANG makes it wait until it is killed.
+	const marker = name === 'hang' ? 'HANG' : 'SLOW';
 	const paragraph =
-		`SLOW The ${name} story begins on a quiet morning. Engineers studied the problem for weeks, ` +
+		`${marker} The ${name} story begins on a quiet morning. Engineers studied the problem for weeks, ` +
 		'wrote careful notes about every failure, and shared what they learned with the whole team. ' +
 		'A_very_long_unbroken_identifier_that_must_not_widen_the_page_on_a_narrow_phone_screen_ever.';
 	return `<!doctype html><html><head><title>${name} | Mock Site</title></head><body>
@@ -39,7 +40,23 @@ const hn = `<?xml version="1.0"?>
 <item><title>Acme is looking for engineers</title><link>${base}/articles/hn-job</link><comments>https://news.ycombinator.com/item?id=902</comments></item>
 </channel></rss>`;
 
+// Feeds of their own for downloading for offline reading, which no other test opens.
+const offline = `<?xml version="1.0"?>
+<rss version="2.0"><channel><title>Mock Offline</title><link>${base}</link><description>mock</description>
+<item><title>Offline one</title><link>${base}/articles/offline-one</link></item>
+<item><title>Offline two</title><link>${base}/articles/offline-two</link></item>
+</channel></rss>`;
+
+const hang = `<?xml version="1.0"?>
+<rss version="2.0"><channel><title>Mock Hang</title><link>${base}</link><description>mock</description>
+<item><title>Hanging story</title><link>${base}/articles/hang</link></item>
+</channel></rss>`;
+
 createServer((req, res) => {
+	if (req.url === '/offline.xml' || req.url === '/hang.xml') {
+		res.writeHead(200, { 'content-type': 'application/rss+xml' }).end(req.url === '/hang.xml' ? hang : offline);
+		return;
+	}
 	if (req.url === '/hn.xml') {
 		res.writeHead(200, { 'content-type': 'application/rss+xml' }).end(hn);
 		return;

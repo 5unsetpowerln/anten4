@@ -1,7 +1,8 @@
 import { readFileSync, writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { addWeeks, formatDate, weekLabel, weekStart } from '../src/lib/week.ts';
+import { addDays, addWeeks, formatDate, weekLabel, weekStart } from '../src/lib/week.ts';
 
 function row(page: Page, title: string): Locator {
 	return page.getByRole('listitem').filter({ has: page.getByRole('link', { name: title, exact: true }) });
@@ -303,4 +304,88 @@ test('adds an article by URL', async ({ page }) => {
 	// The manual source has no color of its own and is drawn in the muted text color.
 	const muted = await added.locator('.meta').evaluate((el) => getComputedStyle(el).color);
 	expect(await dotColor(manual)).toBe(muted);
+});
+
+/** Leaves only `name` checked among the sources on the offline page. */
+async function chooseOnly(page: Page, name: string) {
+	const sources = page.getByRole('group', { name: 'Sources' }).getByRole('checkbox');
+	await expect(sources).toHaveCount(6);
+	for (const source of await sources.all()) {
+		const wanted = (await source.getAttribute('aria-label')) === name;
+		if ((await source.getAttribute('aria-checked')) !== String(wanted)) await source.click();
+	}
+}
+
+test('downloads the chosen articles to read offline, generating what is missing first', async ({ page, context }, testInfo) => {
+	await page.goto('/');
+	await page.getByRole('link', { name: 'Download for offline' }).click();
+	const thisWeek = weekStart(new Date());
+	const sunday = addDays(thisWeek, 6);
+	await expect(page).toHaveURL(`/offline?from=${formatDate(thisWeek)}&to=${formatDate(sunday)}`);
+	await chooseOnly(page, 'Mock Offline');
+	await expect(page.getByText('2 articles \u00b7 0 of 4 translations and summaries ready')).toBeVisible();
+
+	const downloading = page.waitForEvent('download');
+	await page.getByRole('button', { name: 'Generate 4 and download' }).click();
+
+	// Every document is listed with its stage, and its tokens grow while it is written.
+	const generation = page.getByRole('region', { name: 'Generation' });
+	await expect(generation.getByRole('listitem')).toHaveCount(4);
+	const drafting = generation.getByRole('listitem').filter({ hasText: 'Drafting' });
+	await expect(drafting).toHaveCount(2);
+	await expect(drafting.first()).toContainText('1.1K tokens');
+
+	const download = await downloading;
+	expect(download.suggestedFilename()).toBe(`anten4-${formatDate(thisWeek)}-to-${formatDate(sunday)}.html`);
+	// Each document took a draft and a polishing run of the fake claude.
+	await expect(generation.getByRole('heading')).toHaveText('Last generation: 4 of 4 done \u00b7 9K tokens');
+	await expect(generation.getByRole('listitem').filter({ hasText: 'Done' })).toHaveCount(4);
+	await expect(page.getByText('2 articles \u00b7 4 of 4 translations and summaries ready')).toBeVisible();
+
+	// The saved file opens without a network and shows only the chosen articles.
+	const file = testInfo.outputPath('offline-copy.html');
+	await download.saveAs(file);
+	await context.setOffline(true);
+	const copy = await context.newPage();
+	await copy.goto(pathToFileURL(file).href);
+	await expect(copy.getByRole('heading', { level: 1 })).toHaveText(weekLabel(thisWeek));
+	await expect(copy.getByRole('listitem')).toHaveCount(2);
+	await expect(row(copy, 'Offline two').locator('.source')).toHaveText('Mock Offline');
+	await copy.getByRole('link', { name: 'Offline one' }).click();
+	await expect(copy.getByRole('heading', { level: 1 })).toHaveText('Offline one');
+	await expect(copy.getByRole('tabpanel')).toContainText('The offline-one story begins on a quiet morning');
+	await copy.getByRole('tab', { name: 'Japanese' }).click();
+	await expect(copy.getByRole('tabpanel')).toContainText('fake translation (polished)');
+	await copy.getByRole('tab', { name: 'Summary' }).click();
+	await expect(copy.getByRole('tabpanel')).toContainText('fake summary (polished)');
+	await copy.getByRole('link', { name: 'anten4' }).click();
+	await expect(copy.getByRole('listitem')).toHaveCount(2);
+
+	// On a phone, the copy fits the width even with a long word and a wide code block.
+	await copy.setViewportSize({ width: 360, height: 740 });
+	await copy.getByRole('link', { name: 'Offline two' }).click();
+	await expect(copy.getByRole('heading', { level: 1 })).toHaveText('Offline two');
+	expect(await copy.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+	await context.setOffline(false);
+});
+
+test('cancels the generation for a download at once', async ({ page }) => {
+	let downloaded = false;
+	page.on('download', () => (downloaded = true));
+	await page.goto('/offline');
+	await chooseOnly(page, 'Mock Hang');
+	await expect(page.getByText('1 article \u00b7 0 of 2 translations and summaries ready')).toBeVisible();
+	await page.getByRole('button', { name: 'Generate 2 and download' }).click();
+
+	// The fake claude never answers for this article, so both documents stay in the draft.
+	const generation = page.getByRole('region', { name: 'Generation' });
+	await expect(generation.getByRole('listitem').filter({ hasText: 'Drafting' })).toHaveCount(2);
+	await page.getByRole('button', { name: 'Cancel' }).click();
+
+	await expect(generation.getByRole('listitem').filter({ hasText: 'Cancelled' })).toHaveCount(2);
+	await expect(generation.getByRole('heading')).toContainText('Last generation: 0 of 2 done');
+	await expect(page.getByRole('button', { name: 'Cancel' })).toHaveCount(0);
+	await expect(page.getByText('1 article \u00b7 0 of 2 translations and summaries ready')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Generate 2 and download' })).toBeEnabled();
+	expect(downloaded).toBe(false);
 });

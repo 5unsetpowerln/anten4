@@ -61,6 +61,11 @@ test('fits a 360 px wide screen', async ({ page }) => {
 	await terminal.click();
 	await expect(command).toBeHidden();
 
+	// The offline page's form and sources wrap within the width.
+	await page.goto('/offline');
+	await expect(page.getByRole('group', { name: 'Sources' }).getByRole('checkbox')).toHaveCount(6);
+	await expectNoHorizontalScroll(page);
+
 	// The usage tables scroll inside their own box.
 	await page.goto('/usage');
 	await expect(page.getByRole('heading', { level: 1, name: 'Usage' })).toBeVisible();
