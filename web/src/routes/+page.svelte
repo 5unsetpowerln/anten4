@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import ArticleRow from '#lib/ArticleRow.svelte';
-	import { addWeeks, formatDate, weekLabel } from '#lib/week.ts';
+	import { addDays, addWeeks, formatDate, weekLabel } from '#lib/week.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -37,6 +37,12 @@
 	{@render weekLink('Next week', 1, data.has_newer)}
 </nav>
 
+<p class="tools">
+	<a class="btn ghost" href="/offline?from={formatDate(data.start)}&to={formatDate(addDays(data.start, 6))}">
+		Download for offline
+	</a>
+</p>
+
 {#if data.articles.length === 0}
 	<p class="muted">No articles in this week.</p>
 {:else}
@@ -67,6 +73,16 @@
 	}
 
 	.weeks a {
+		text-decoration: none;
+	}
+
+	.tools {
+		display: flex;
+		justify-content: flex-end;
+		margin: 0 0 var(--space-2);
+	}
+
+	.tools a {
 		text-decoration: none;
 	}
 

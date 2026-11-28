@@ -1,3 +1,5 @@
+import type { OfflineArticle } from './offline.ts';
+
 /** A feed the article was found in, or "Manual" for articles added by URL. */
 export type Source = {
 	name: string;
@@ -197,5 +199,59 @@ export function openStream(
 			emit({ type: 'error', message: 'The connection to the server failed' });
 		}
 	});
+	return () => source.close();
+}
+
+/** The articles added in [since, until) that were found in any of `sources`. */
+export type Selection = { since: string; until: string; sources: string[] };
+
+export type OfflineStatus = {
+	articles: number;
+	/** Articles whose body could not be fetched; they are saved with their title and link only. */
+	without_body: number;
+	/** Translations and summaries that exist, and those still to be generated. */
+	generated: number;
+	missing: number;
+};
+
+export type TaskState = 'waiting' | 'drafting' | 'polishing' | 'done' | 'failed' | 'cancelled';
+
+/** One translation or summary that a run generates. */
+export type OfflineTask = {
+	article_id: number;
+	title: string;
+	kind: GenKind;
+	state: TaskState;
+	/** Tokens used so far; zero for a document started from the article's page, which the run only waits for. */
+	tokens: Tokens;
+	error: string | null;
+};
+
+export type OfflineRun = { selection: Selection; tasks: OfflineTask[]; finished: boolean };
+
+export function getSources(): Promise<Source[]> {
+	return request('/api/sources');
+}
+
+export function getOfflineStatus(selection: Selection): Promise<OfflineStatus> {
+	return post('/api/offline/status', selection);
+}
+
+export function startOfflineRun(selection: Selection): Promise<OfflineRun> {
+	return post('/api/offline/run', selection);
+}
+
+export function cancelOfflineRun(): Promise<OfflineRun> {
+	return post('/api/offline/cancel');
+}
+
+export function getOfflineBundle(selection: Selection, signal: AbortSignal): Promise<{ articles: OfflineArticle[] }> {
+	return post('/api/offline/bundle', selection, signal);
+}
+
+/** Calls `onRun` with the latest run (null before the first) on connect and whenever it changes. */
+export function followOfflineRun(onRun: (run: OfflineRun | null) => void): () => void {
+	const source = new EventSource('/api/offline/stream');
+	source.addEventListener('run', (e) => onRun(JSON.parse((e as MessageEvent).data)));
 	return () => source.close();
 }
